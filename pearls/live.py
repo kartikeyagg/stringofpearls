@@ -26,6 +26,14 @@ from .vehicle import GUIDED, LAND, Fleet, Noise, codec, from_global, mav
 VEH_PORT, PEER_PORT = 7360, 7380
 
 
+def send(sock, data, addr):
+    """A datagram the OS refuses (full buffer, firewall hiccup) is just a lost packet."""
+    try:
+        sock.sendto(data, addr)
+    except OSError:
+        pass
+
+
 def serve(n, scenario, eta, seed, length, radio=None, track=None, stop=None):
     """Host n emulated autopilots, one UDP port each, in real time."""
     sc = SCENARIOS[scenario]
@@ -59,7 +67,7 @@ def serve(n, scenario, eta, seed, length, radio=None, track=None, stop=None):
                 fleet.telemetry(i, heartbeat=k % 50 == 0)
                 data = fleet.drain(i)
                 for c in clients[i]:
-                    s.sendto(data, c)
+                    send(s, data, c)
             if track is not None:
                 track[:] = fleet.p.ravel().tolist()
         time.sleep(max(0.0, t0 + k * dt - time.time()))
@@ -124,7 +132,7 @@ def pearl(i, n, master, epoch, scenario, length, radio=None, status=None):
                 data = link.encode_packet(tx, agent.packet(t, p, v))
                 for j in range(n):
                     if j != i:
-                        sock.sendto(data, ("127.0.0.1", PEER_PORT + j))
+                        send(sock, data, ("127.0.0.1", PEER_PORT + j))
             if status is not None:
                 status[i] = agent.status
             if cmd is None and climb and not armed:

@@ -13,11 +13,11 @@ PAGE = """<!doctype html><meta charset=utf-8><title>String of Pearls</title><sty
 body{font:15px system-ui;margin:24px;background:#fcfcfb;color:#0b0b0b;max-width:1100px}
 canvas{width:100%;border:1px solid #ddd;background:#fff;margin:6px 0}select,button,input{font:inherit;padding:5px 9px}
 #m{color:#52514e;min-height:1.5em}label{margin-right:10px}</style><h1>String of Pearls</h1>
-<label>Scenario <select id=s>%s</select></label><label>Drones <input id=n type=number min=3 max=10 value=5></label>
+<label>Scenario <select id=s>@OPTIONS@</select></label><label>Drones <input id=n type=number min=3 max=10 value=5></label>
 <label>Noise <input id=e type=number min=0 max=4 step=.5 value=1></label><button id=g>Run</button>
 <p id=m>Pick a scenario and press Run.</p>
 <div>Top view (follows the swarm)</div><canvas id=a width=1100 height=300></canvas>
-<div>Side view</div><canvas id=b width=1100 height=170></canvas><input id=t type=range min=0 max=0 value=0 style="width:100%%">
+<div>Side view</div><canvas id=b width=1100 height=170></canvas><input id=t type=range min=0 max=0 value=0 style="width:100%">
 <script>
 const $=i=>document.getElementById(i);let d=null,k=0,timer=0;
 function view(c,ax,mid,k){const x=c.getContext('2d'),S=7,f=d.p[k],act=d.act[k];x.clearRect(0,0,1100,300);
@@ -58,7 +58,7 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/":
             opts = "".join(f"<option value={k}>{v.title}</option>" for k, v in SCENARIOS.items())
-            return self._send("text/html; charset=utf-8", PAGE % opts)
+            return self._send("text/html; charset=utf-8", PAGE.replace("@OPTIONS@", opts))
         if u.path == "/run":
             q = parse_qs(u.query)
             try:
