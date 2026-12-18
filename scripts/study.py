@@ -15,6 +15,8 @@ def cells(group, seeds):
     d = dict(n=5, eta=1.0, shape="column", variant="full")
     if group == "main":
         g = [dict(d, scenario=s) for s in SCENARIOS]
+    elif group == "tight":
+        g = [dict(d, scenario=s) for s in ("stalled", "crash", "outage", "offline", "landing", "slow_temporary")]
     elif group == "noise":
         g = [dict(d, scenario=s, eta=e) for e in (0.0, 0.5, 1.0, 2.0, 3.0, 4.0) for s in FAULTS]
     elif group == "ablation":

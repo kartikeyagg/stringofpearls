@@ -33,8 +33,8 @@ class Params:
     k_rep: float = 1.6
     k_swirl: float = 0.8
     # closing-speed barrier: may only approach as fast as it can still brake
-    d_member: float = 4.0
-    d_other: float = 5.0
+    d_member: float = 5.0
+    d_other: float = 6.0
     a_brake: float = 2.0
     k_bar: float = 2.5
     a_emerg: float = 5.0
@@ -195,7 +195,16 @@ class Agent:
                 q.rres += (res - q.rres) * min(1, dt / 1.0)
             q.t_rng = q.t_rng + dt if q.rres > pr.range_max else 0.0
             stalled = q.lag > 2 * pr.lag0 and q.speed < pr.v_stall
-            q.t_stall = q.t_stall + dt if stalled else 0.0
+            if stalled and not excused:
+                # held up behind another lagging pearl? then that one is to blame, not j
+                for i in active:
+                    qi = self.peers.get(i)
+                    if i == j or i == self.id or qi is None or qi.pkt.status != FLY:
+                        continue
+                    gap = qi.pkt.p - pj
+                    if qi.lag > pr.lag0 and qi.speed < pr.v_stall and 0 < gap @ tan < 1.5 * pr.spacing:
+                        excused = True
+            q.t_stall = q.t_stall + dt if stalled and not excused else 0.0
             for cond, why in ((q.t_dev > pr.t_dev, "deviation"), (q.t_rng > pr.t_dev, "range"),
                               (q.t_stall > pr.t_stall, "stall")):
                 if cond:
@@ -237,17 +246,25 @@ class Agent:
         g = radius / max(h, 1.0) - 1
         return self.par.k_rep * g * u + self.par.k_swirl * g * np.array([-u[1], u[0], 0])
 
-    def _barrier(self, p, v, q, vq, d_safe):
-        """Braking acceleration when closing on q faster than sqrt(2 a (h - d_safe))."""
+    def _barrier(self, acc, p, v, q, vq, d_safe):
+        """Project acc so the gap to q can never close faster than it can be braked.
+
+        Allowed closing speed: sqrt(2 a (h - d_safe)) outside d_safe, opening inside it.
+        This is a constraint, not a force: the other terms cannot outvote it.
+        """
         d = q - p
         if abs(d[2]) > 6:
-            return np.zeros(3)
+            return acc
         h = math.hypot(d[0], d[1])
         if h < 0.05 or h > 40:
-            return np.zeros(3)
+            return acc
         u = np.array([d[0], d[1], 0]) / h
-        over = float((v - vq) @ u) - math.sqrt(2 * self.par.a_brake * max(0.0, h - d_safe))
-        return -self.par.k_bar * over * u if over > 0 else np.zeros(3)
+        gap = h - d_safe
+        allow = math.sqrt(2 * self.par.a_brake * gap) if gap > 0 else 0.8 * gap
+        over = max(float((v - vq) @ u), float((self.vsp - vq) @ u)) - allow
+        if over <= 0:
+            return acc
+        return acc - (max(0.0, float(acc @ u)) + self.par.k_bar * over) * u
 
     # ---- control --------------------------------------------------------------
     def step(self, t, p, v, ranges):
@@ -370,13 +387,15 @@ class Agent:
         for o, _ in obstacles:
             acc = acc + self._repel(p, o, pr.r_other)
         acc = clamp(acc, pr.a_max)
-        bar = np.zeros(3)
-        for j, k in fresh.items():
-            bar = bar + self._barrier(p, v, k.p + k.v * (t - k.t), k.v, pr.d_member)
-        for o, vo in obstacles:
-            bar = bar + self._barrier(p, v, o, vo, pr.d_other)
-        if bar.any():
-            acc = clamp(acc + bar, pr.a_emerg)
+        # give-way rule: whoever is behind yields. Constraints from ahead are applied last, so
+        # a pearl is never pushed into the one in front by the one behind it.
+        cons = [(k.p + k.v * (t - k.t), k.v, pr.d_member) for k in fresh.values()]
+        cons += [(o, vo, pr.d_other) for o, vo in obstacles]
+        cons = sorted(((float((c[0] - p) @ tan), c) for c in cons), key=lambda x: x[0])
+        for ahead, (q, vq, ds) in cons:
+            if ahead > -0.5 * ds or float(np.hypot(*(q - p)[:2])) < ds:
+                acc = self._barrier(acc, p, v, q, vq, ds)
+        acc = clamp(acc, pr.a_emerg)
         self.vsp = self.vsp + acc * dt
         h = math.hypot(self.vsp[0], self.vsp[1])
         if h > pr.v_max:
