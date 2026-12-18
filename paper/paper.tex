@@ -3,13 +3,14 @@
 \input{numbers}
 \graphicspath{{figures/}}
 \newcommand{\vect}[1]{\mathbf{#1}}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
 \begin{document}
 \title{String of Pearls: Self-Re-Tying Drone Formations that Tolerate Slow, Misbehaving and Lost Members}
 \author{\IEEEauthorblockN{Kartikey}}
 \maketitle
 
 \begin{abstract}
-We present a decentralised formation controller in which drones are pearls threaded on a virtual string that slides along a route. Link tension, an anchor to the string and drag against its motion give each pearl its velocity and acceleration commands. When a pearl slows, the whole string slows to the speed that pearl can hold. When a pearl misbehaves, its peers vote it off. When a pearl lands or falls silent, it sinks clear and the string re-ties, closing the gap. We derive a stability condition on the linearised string that does not depend on the number of drones. The controller is tested on a 1\,km mission with five drones in a lockstep simulator in which all commands, telemetry and peer traffic are MAVLink~2 bytes, with wind, navigation error, ranging noise, packet loss and delay. Over \MainRuns{} runs at nominal noise, covering 15 scenarios with \Seeds{} seeds each, \MainOK{} (\MainRate\%, 95\% interval \MainLo--\MainHi\%) end with every surviving drone in place at the goal and no pair closer than 2\,m. The vehicles are a quadrotor emulator that implements a subset of ArduCopter's GUIDED-mode interface, not ArduPilot itself; validation on ArduPilot and on hardware remains to be done.
+We present a decentralised formation controller in which drones are pearls threaded on a virtual string that slides along a route. Link tension, an anchor to the string and drag against its motion give each pearl its velocity and acceleration commands. When a pearl slows, the whole string slows to the speed that pearl can hold. When a pearl misbehaves, its peers vote it off. When a pearl lands or falls silent, it sinks clear and the string re-ties, closing the gap. We derive a stability condition on the linearised string that does not depend on the number of drones. The controller is tested on a 1\,km mission with five drones in a lockstep simulator in which all commands, telemetry and peer traffic are MAVLink~2 bytes, with wind, navigation error, ranging noise, packet loss and delay. Over \MainRuns{} runs at nominal noise, covering 15 scenarios with \Seeds{} seeds each, all \MainOK{} end with every surviving drone in place at the goal and no pair closer than 2\,m. The vehicles are a quadrotor emulator that implements a subset of ArduCopter's GUIDED-mode interface, not ArduPilot itself; validation on ArduPilot and on hardware remains to be done.
 \end{abstract}
 
 \section{Introduction}
@@ -123,11 +124,11 @@ A peer is cut once a strict majority of the \emph{other} active pearls accuse it
 \label{sec:results}
 \begin{table}[t]
 \centering\caption{Five drones, 1\,km, nominal noise, \Seeds{} seeds per scenario}\label{tab:main}
-\setlength{\tabcolsep}{3.2pt}\footnotesize
+\setlength{\tabcolsep}{2.9pt}\footnotesize
 \begin{tabular}{lccccccc}\toprule
  & success & \multicolumn{3}{c}{formation error (m)} & re-form & closest & time\\
 Scenario & & RMS & peak & final & (s) & (m) & (s)\\\midrule
-\input{table_main}\bottomrule
+\rows{table_main.tex}\bottomrule
 \end{tabular}
 \\[2pt]\parbox{\columnwidth}{\scriptsize RMS, peak, final and time are means over seeds; re-form is the median; closest is the minimum over all seeds and pairs. ``Final'' is the last 5\,s before arrival.}
 \end{table}
@@ -135,13 +136,13 @@ Scenario & & RMS & peak & final & (s) & (m) & (s)\\\midrule
 \begin{figure*}[t]\centering\includegraphics[width=.95\textwidth]{timelines}
 \caption{Position of each drone relative to the string's midpoint (seed 0). After a loss the remaining pearls close to an even 12\,m spacing. In the outage case the returning drone re-joins at the tail.}\label{fig:time}\end{figure*}
 \begin{figure*}[t]\centering\includegraphics[width=.95\textwidth]{topview}
-\caption{Fly-away: drone 2 leaves sideways at $t=60$\,s, is voted off (open marker), and the string re-ties without it. Snapshots are at their true positions.}\label{fig:top}\end{figure*}
+\caption{Fly-away seen from above, in a frame moving with the string (seed 0). Drone 2 leaves sideways at $t=60$\,s and drags on its links until it is voted off (open marker). The string then re-ties without it.}\label{fig:top}\end{figure*}
 \begin{figure}[t]\centering\includegraphics[width=\columnwidth]{errors}
 \caption{Formation error over single runs. Dotted lines mark fault events.}\label{fig:err}\end{figure}
 \begin{figure}[t]\centering\includegraphics[width=.95\columnwidth]{separation}
 \caption{Closest approach between any two airborne drones, one dot per run.}\label{fig:sep}\end{figure}
 
-\textbf{Fault scenarios.} Table~\ref{tab:main} and Figs.~\ref{fig:time}--\ref{fig:sep} cover nominal noise. \MainOK{} of \MainRuns{} runs succeed, the closest approach in any run is \MinSep\,m, and healthy drones were evicted \FalseCuts{} times. With no fault the RMS error is \NomRMS\,m, of the same order as the injected navigation bias. A slow drone costs time, not shape: the string flies at the slow drone's speed.
+\textbf{Fault scenarios.} Table~\ref{tab:main} and Figs.~\ref{fig:time}--\ref{fig:sep} cover nominal noise. \MainOK{} of \MainRuns{} runs succeed, a 95\% Wilson interval of \MainLo--\MainHi\%. All scenarios reuse the same \Seeds{} seeds, so runs sharing a seed see the same noise until the fault occurs; they are not independent, and the interval is somewhat too narrow. The closest approach in any run is \MinSep\,m, and healthy drones were evicted \FalseCuts{} times. With no fault the RMS error is \NomRMS\,m, of the same order as the injected navigation bias. A slow drone costs time, not shape: the string flies at the slow drone's speed.
 
 \begin{table}[t]
 \centering\caption{Ablations and baselines: nominal plus nine fault scenarios, 10 seeds each, $\eta=1$}\label{tab:abl}
@@ -149,36 +150,39 @@ Scenario & & RMS & peak & final & (s) & (m) & (s)\\\midrule
 \begin{tabular}{lccccc}\toprule
 Controller & runs & success & arrived & median & closest\\
  & & (\%) & safely (\%) & RMS (m) & (m)\\\midrule
-\input{table_ablation}\bottomrule
+\rows{table_ablation.tex}\bottomrule
 \end{tabular}
 \\[2pt]\parbox{\columnwidth}{\scriptsize ``Success'' needs the re-tied formation. ``Arrived safely'' only needs all surviving drones to reach the goal area and finish the mission without a collision.}
 \end{table}
 \begin{table}[t]
 \centering\caption{Swarm size and shape: nominal, slow, fly-away, radio offline and landing, 10 seeds each (20 for $N=5$ column)}\label{tab:size}
-\footnotesize
+\setlength{\tabcolsep}{3pt}\footnotesize
 \begin{tabular}{lccccc}\toprule
  & success & RMS (m) & final (m) & closest (m) & false cuts\\\midrule
-\input{table_size}\bottomrule
+\rows{table_size.tex}\bottomrule
 \end{tabular}
 \end{table}
 \begin{figure}[t]\centering\includegraphics[width=.9\columnwidth]{noise}
 \caption{Success rate (\%) by noise level, $N=5$. Each cell is 10 runs, or 20 at $\eta=1$.}\label{fig:noise}\end{figure}
 
-%%NOISE%%
+\textbf{Noise.} Fig.~\ref{fig:noise} shows success over the nine fault scenarios. It is 100\% up to $\eta=1$, \NoiseTwo\% at $\eta=2$, \NoiseThree\% at $\eta=3$ and \NoiseFour\% at $\eta=4$. The main failure is wrongful eviction, not collision: a healthy drone was voted off in 5 of the 6 failed runs at $\eta=2$, 16 of 26 at $\eta=3$ and 73 of 90 at $\eta=4$. Most of the rest at $\eta\ge3$ arrived but finished outside the 6\,m goal tolerance, which is fixed while the navigation bias grows to 1.5--2\,m per axis. At $\eta=2$ the stalled drone is the hardest case (60\%), because the pearls queued behind it are easily mistaken for stalled ones. Two of the \TotalRuns{} runs broke the 2\,m limit, at 1.6\,m ($\eta=3$) and 1.9\,m ($\eta=4$). At $\eta=4$, 40\% of packets are lost and the method should not be used.
 
-%%ABL%%
+\textbf{Ablations and baselines.} Table~\ref{tab:abl} and Fig.~\ref{fig:abl} show that each mechanism carries the scenarios it was designed for. Without the speed governor the swarm leaves the slow drone behind in every slow and cascade run. Without voting and re-tying, formation is almost never recovered after a loss or a misbehaving drone. The rigid structure still brings the surviving drones to the goal in 80\% of runs, but with holes in the formation, and it abandons a slow drone. The leader-follower chain handles the slow drone, since waiting is built in, but a break strands every drone behind it. The success criterion asks for the re-tied formation, which the baselines do not attempt; the ``arrived safely'' column is the fairer comparison for them. The baselines are our own simple versions and were not tuned as much as the full method.
 
-%%SIZE%%
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{ablation}
+\caption{Success rate (\%) by scenario for each controller, 10 runs per cell, $\eta=1$.}\label{fig:abl}\end{figure}
+
+\textbf{Size and shape.} Seven and ten drones, and the line and vee shapes, succeed in all \MaxSizeRuns{} runs each (Table~\ref{tab:size}), with no loss of accuracy as the string grows. This agrees with the stability condition, which does not involve $n$. Larger swarms were not tried.
 
 \subsection{What the simulator taught us}
 \label{sec:lessons}
-Five parts of the method exist because earlier versions failed. (1)~With repulsion alone, a pearl that nearly stopped was hit by its follower, because the drag toward $v_s$ outweighed the repulsion; this led to the constraint of Sec.~\ref{sec:barrier}. (2)~The constraint alone still failed when a third drone pushed the follower forward, which led to the give-way rule; in the same runs a healthy pearl held up by the stalled one was sometimes voted off, so only the furthest-behind pearl can now be accused of stalling. (3)~Drones that braked on losing their link made their followers brake and bunch to about 2\,m. Sinking before stopping removed this. (4)~With fixed eviction limits, healthy drones were voted off in nearly every run at $\eta=2$; accuracy-scaled limits and expiring accusations cured it. (5)~A full study on a first set of held-out seeds gave no success at all with ten drones, against 100\% with five on the same scenarios. The cause was not the string dynamics: during take-off each drone discovered its peers one packet at a time and drifted toward the slots of a smaller swarm. Slots are now fixed until launch. Because that study informed the fix, it was discarded. All development used seeds below 2000 and every result reported here uses seeds from 2000 up. The fault types and their parameters, however, were the same during tuning.
+Five parts of the method exist because earlier versions failed. (1)~With repulsion alone, a pearl that nearly stopped was hit by its follower, because the drag toward $v_s$ outweighed the repulsion; this led to the constraint of Sec.~\ref{sec:barrier}. (2)~The constraint alone still failed when a third drone pushed the follower forward, which led to the give-way rule; in the same runs a healthy pearl held up by the stalled one was sometimes voted off, so only the furthest-behind pearl can now be accused of stalling. (3)~Drones that braked on losing their link made their followers brake and bunch to about 2\,m. Sinking before stopping removed this. (4)~With fixed eviction limits, healthy drones were voted off in nearly every run at $\eta=2$; accuracy-scaled limits and expiring accusations reduced this to 5 runs in 90, though it returns at higher noise (Fig.~\ref{fig:noise}). (5)~A full study on a first set of held-out seeds gave no success at all with ten drones, against 100\% with five on the same scenarios. The cause was not the string dynamics: during take-off each drone discovered its peers one packet at a time and drifted toward the slots of a smaller swarm. Slots are now fixed until launch. Because that study informed the fix, it was discarded. All development used seeds below 2000 and every result reported here uses seeds from 2000 up. The fault types and their parameters, however, were the same during tuning.
 
 \section{Limitations}
 No part of this study ran on ArduPilot or on hardware. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.
 
 \section{Conclusion}
-Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation with noise it kept formation and reached the goal in \MainRate\% of nominal-noise runs. The next step is the same MAVLink interface driving ArduPilot software-in-the-loop, then flight.
+Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation it kept formation and reached the goal in \MainRate\% of nominal-noise runs. At twice that noise it succeeded in \NoiseTwo\% of fault runs, and at four times that noise in none. The next step is the same MAVLink interface driving ArduPilot software-in-the-loop, then flight.
 
 \begin{thebibliography}{99}\footnotesize
 \bibitem{reynolds} C. W. Reynolds, ``Flocks, herds, and schools: A distributed behavioral model,'' \emph{Computer Graphics (SIGGRAPH)}, vol. 21, no. 4, pp. 25--34, 1987.

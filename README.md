@@ -9,6 +9,19 @@ re-ties itself when one lands or goes offline.
 > The vehicles are a quadrotor emulator speaking the ArduCopter GUIDED-mode MAVLink subset.
 > **This has not been run on ArduPilot SITL or on hardware.**
 
+## Results
+
+Five drones, 1 km, 1350 simulated missions in total:
+
+| Noise level | Success |
+|---|---|
+| 0 to 1 (nominal) | 100 % (300/300 in the main study, closest approach 3.0 m) |
+| 2 | 93 % |
+| 3 | 71 % |
+| 4 | 0 %: healthy drones get voted off |
+
+Swarms of 7 and 10 drones, and line and vee shapes, succeeded in all 50 runs each at nominal noise.
+
 ## Install
 
 ```bash

@@ -71,21 +71,21 @@ def timelines(runs):
     fig.tight_layout(); fig.savefig(f"{FIG}/timelines.pdf"); fig.savefig(f"{FIG}/timelines.png", dpi=170); plt.close(fig)
 
 def topview(r):
-    L, t = r["log"], r["log"]["t"]; n = r["n"]
-    fig, ax = plt.subplots(figsize=(7.1, 1.9))
-    lost = r["sc"].lost; keep = [i for i in range(n) if i not in lost]
-    for i in range(n):
-        m = L["p"][:, i, 2] > 2
-        ax.plot(L["p"][m, i, 0], L["p"][m, i, 1], color=ORANGE if i in lost else GRID, lw=1, zorder=1)
-    for tt in (45, 61, 66, 75, 95, 120):
-        k = int(np.argmin(abs(t - tt))); act = [j for j in range(n) if L["active"][k, keep[0]] >> j & 1]
-        p = L["p"][k]
-        ax.plot(p[act, 0], p[act, 1], color=BLUE, lw=1.2, zorder=2)
+    """Snapshots in a frame that moves with the string."""
+    L, t = r["log"], r["log"]["t"]; n = r["n"]; lost = r["sc"].lost
+    ref = next(i for i in range(n) if i not in lost)
+    fig, ax = plt.subplots(1, 5, figsize=(7.1, 1.9), sharey=True)
+    for a, tt in zip(ax, (59, 63, 66, 69, 80)):
+        k = int(np.argmin(abs(t - tt))); act = [j for j in range(n) if L["active"][k, ref] >> j & 1]
+        x, y = L["p"][k, :, 0] - L["theta"][k, ref], L["p"][k, :, 1]
+        a.plot(x[act], y[act], color=BLUE, lw=1.2, zorder=2)
         for j in range(n):
-            if p[j, 2] > 2:
-                ax.plot(p[j, 0], p[j, 1], "o", ms=5.5, mfc=BLUE if j in act else "white", mec="white" if j in act else ORANGE, mew=.9, zorder=3)
-        ax.annotate(f"t = {t[k]:.0f} s", (p[act, 0].mean(), -9), ha="center", fontsize=7, color=INK2)
-    ax.set_xlim(170, 900); ax.set_ylim(-14, 62); ax.set_xlabel("north (m)"); ax.set_ylabel("east (m)")
+            if abs(x[j]) < 38 and y[j] < 38:
+                on = j in act
+                a.plot(x[j], y[j], "o", ms=6, mfc=BLUE if on else "white", mec="white" if on else ORANGE, mew=1.1, zorder=3)
+                a.annotate(str(j + 1), (x[j], y[j]), xytext=(0, -11), textcoords="offset points", ha="center", fontsize=6.5, color=INK2)
+        a.set_title(f"t = {t[k]:.0f} s", fontsize=8, loc="left"); a.set_xlim(-38, 38); a.set_ylim(-9, 38)
+    ax[2].set_xlabel("position along string (m)"); ax[0].set_ylabel("east (m)")
     fig.tight_layout(); fig.savefig(f"{FIG}/topview.pdf"); fig.savefig(f"{FIG}/topview.png", dpi=170); plt.close(fig)
 
 def errors(runs):
@@ -96,8 +96,9 @@ def errors(runs):
         a.plot(t, e, color=BLUE, lw=1.4)
         for f in r["sc"].faults:
             a.axvline(f.t0, color=INK2, lw=.6, ls=":")
-        a.axhline(2.5, color=INK2, lw=.6); a.set_title(SHORT[s], fontsize=8, loc="left"); a.set_ylim(0, None)
-    ax[0, 0].annotate("re-formed below 2.5 m", (.98, 2.6), xycoords=("axes fraction", "data"), ha="right", fontsize=6.5, color=INK2)
+        a.axhline(2.5, color=INK2, lw=.6); a.set_title(SHORT[s], fontsize=8, loc="left")
+    ax[0, 0].set_ylim(0, 1.08 * max(np.nanmax(runs[s]["m"]["err"]) for s in names))
+    ax[0, 0].annotate("re-formed below 2.5 m", (.98, 2.8), xycoords=("axes fraction", "data"), ha="right", fontsize=6.5, color=INK2)
     for a in ax[1]: a.set_xlabel("time (s)")
     for a in ax[:, 0]: a.set_ylabel("formation error (m)")
     fig.tight_layout(); fig.savefig(f"{FIG}/errors.pdf"); fig.savefig(f"{FIG}/errors.png", dpi=170); plt.close(fig)
