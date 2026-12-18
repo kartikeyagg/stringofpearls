@@ -155,8 +155,16 @@ def tables(R):
         v = [r for s in FAULTS for r in sel(R, scenario=s, eta=e)]
         if v: mac["Noise" + nm] = f"{rate(v):.0f}"
     for q, nm in (("full", "Full"), ("no_speed", "NoSpeed"), ("no_heal", "NoHeal"), ("rigid", "Rigid"), ("leader_follower", "LF")):
-        v = [r for s in ["nominal"] + FAULTS for r in sel(R, scenario=s, variant=q) if r["seed"] < 1010]
+        v = [r for s in ["nominal"] + FAULTS for r in sel(R, scenario=s, variant=q) if r["seed"] < 2010]
         if v: mac["Abl" + nm] = f"{rate(v):.0f}"
+    with open(f"{P}/table_ablation.tex", "w") as f:
+        for q, label in VARS.items():
+            v = [r for s in ["nominal"] + FAULTS for r in sel(R, scenario=s, variant=q) if r["seed"] < 2010]
+            if not v: continue
+            safe = 100 * np.mean([r["arrived"] and not r["collision"] for r in v])
+            f.write(f"{label[0].upper() + label[1:]} & {len(v)} & {rate(v):.0f} & {safe:.0f} & {np.median([r['rms_err'] for r in v]):.2f} & {min(r['min_sep'] for r in v):.1f} \\\\\n")
+    mac["Collisions"] = sum(r["collision"] for r in R)
+    mac["MaxSizeRuns"] = len(sel(R, n=10))
     with open(f"{P}/numbers.tex", "w") as f:
         for a, b in mac.items(): f.write(f"\\newcommand{{\\{a}}}{{{b}}}\n")
     print(mac)
@@ -166,7 +174,7 @@ if __name__ == "__main__":
     etas = sorted({r["eta"] for r in R})
     heat(np.array([[rate(sel(R, scenario=s, eta=e)) for e in etas] for s in FAULTS]), [SHORT[s] for s in FAULTS], [f"{e:g}" for e in etas], "noise", 3.0, 2.5, r"noise level $\eta$")
     cs = ["nominal"] + FAULTS
-    heat(np.array([[rate([r for r in sel(R, scenario=s, variant=q) if r["seed"] < 1010]) for s in cs] for q in VARS]), list(VARS.values()), [SHORT[s] for s in cs], "ablation", 5.6, 1.5)
+    heat(np.array([[rate([r for r in sel(R, scenario=s, variant=q) if r["seed"] < 2010]) for s in cs] for q in VARS]), list(VARS.values()), [SHORT[s] for s in cs], "ablation", 5.6, 1.5)
     with Pool(6) as p:
         runs = dict(p.map(_run, ["nominal", "slow", "drift", "landing", "outage", "cascade", "spoofed", "offline"]))
     timelines(runs); errors(runs); topview(runs["drift"])

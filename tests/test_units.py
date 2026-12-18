@@ -93,3 +93,22 @@ def test_fast_checksum_matches_reference_bitwise_crc():
             for _ in range(8):
                 ref = ref >> 1 ^ (0x8408 if ref & 1 else 0)
         assert x25crc(data[:cut]).crc == ref
+
+
+def test_drone_that_never_takes_off_is_left_behind():
+    a = Agent(0, 3, Path.straight())
+    for j, st in ((1, FLY), (2, 0)):
+        a.hear(Packet(j, 30.0, np.zeros(3), np.zeros(3), 0, 0, st, 0))
+    assert a._members(30.5) == [0, 1, 2]
+    for j, st in ((1, FLY), (2, 0)):
+        a.hear(Packet(j, 41.0, np.zeros(3), np.zeros(3), 0, 0, st, 0))
+    assert a._members(41.5) == [0, 1]
+
+
+def test_slots_do_not_drift_while_peers_are_still_being_discovered():
+    a = Agent(4, 10, Path.straight())
+    for j in (0, 1, 2, 3, 5, 6, 7, 8, 9):                  # peers appear one by one
+        a.hear(Packet(j, 1 + j * 0.1, np.zeros(3), np.zeros(3), 0, 0, 0, 0))
+        v, acc = a.step(1 + j * 0.1, np.array([6.0, 0, 5]), np.zeros(3), {})
+        assert not v.any() and not acc.any()
+    assert a.me.off == pytest.approx([6.0, 0.0])

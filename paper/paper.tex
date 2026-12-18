@@ -83,7 +83,7 @@ v_s^\star=\min\!\big(v_{\text{cruise}},\ \hat v-k_\ell(\ell-\ell_0)\big)\quad\te
 \end{equation}
 and $v_{\text{cruise}}$ otherwise. A pearl limited to $v_{\max}$ thus settles at lag $\ell_0$ with $v_s=v_{\max}$. The swarm waits without being told that anything is wrong.
 
-\textbf{Misbehaving pearls.} A drone accuses a peer when, for 2\,s, (i) the peer is more than 6\,m from its slot sideways, vertically or ahead, or (ii) the measured inter-drone range disagrees by more than 2.5\,m with the reported positions; or when (iii) the peer lags while flying below 2\,m/s for 8\,s. A pearl dodging an obstacle, or held up behind another stalled one, is excused.
+\textbf{Misbehaving pearls.} A drone accuses a peer when, for 2\,s, (i) the peer is more than 6\,m from its slot sideways, vertically or ahead, or (ii) the measured inter-drone range disagrees by more than 2.5\,m with the reported positions; or when (iii) the peer is the furthest behind of all pearls while flying below 2\,m/s for 8\,s. A pearl dodging an obstacle is excused. Nobody is accused before the string first moves.
 
 Fixed limits misfire when navigation is poor, so limits (i) and (ii) are floors. They rise to $6\sigma$ and $5\sigma$, where $\sigma$ is the drone's own horizontal accuracy as reported by its receiver (\texttt{GPS\_RAW\_INT}), and to three times the typical (lower-median) value over all peers. A fault must therefore stand out from the group. Accusations lapse 5\,s after the evidence ends.
 
@@ -143,11 +143,36 @@ Scenario & & RMS & peak & final & (s) & (m) & (s)\\\midrule
 
 \textbf{Fault scenarios.} Table~\ref{tab:main} and Figs.~\ref{fig:time}--\ref{fig:sep} cover nominal noise. \MainOK{} of \MainRuns{} runs succeed, the closest approach in any run is \MinSep\,m, and healthy drones were evicted \FalseCuts{} times. With no fault the RMS error is \NomRMS\,m, of the same order as the injected navigation bias. A slow drone costs time, not shape: the string flies at the slow drone's speed.
 
-%%DISCUSS%%
+\begin{table}[t]
+\centering\caption{Ablations and baselines: nominal plus nine fault scenarios, 10 seeds each, $\eta=1$}\label{tab:abl}
+\setlength{\tabcolsep}{3.2pt}\footnotesize
+\begin{tabular}{lccccc}\toprule
+Controller & runs & success & arrived & median & closest\\
+ & & (\%) & safely (\%) & RMS (m) & (m)\\\midrule
+\input{table_ablation}\bottomrule
+\end{tabular}
+\\[2pt]\parbox{\columnwidth}{\scriptsize ``Success'' needs the re-tied formation. ``Arrived safely'' only needs all surviving drones to reach the goal area and finish the mission without a collision.}
+\end{table}
+\begin{table}[t]
+\centering\caption{Swarm size and shape: nominal, slow, fly-away, radio offline and landing, 10 seeds each (20 for $N=5$ column)}\label{tab:size}
+\footnotesize
+\begin{tabular}{lccccc}\toprule
+ & success & RMS (m) & final (m) & closest (m) & false cuts\\\midrule
+\input{table_size}\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[t]\centering\includegraphics[width=.9\columnwidth]{noise}
+\caption{Success rate (\%) by noise level, $N=5$. Each cell is 10 runs, or 20 at $\eta=1$.}\label{fig:noise}\end{figure}
+
+%%NOISE%%
+
+%%ABL%%
+
+%%SIZE%%
 
 \subsection{What the simulator taught us}
 \label{sec:lessons}
-Four parts of the method exist because earlier versions failed. (1)~With repulsion alone, a pearl that nearly stopped was hit by its follower, because the drag toward $v_s$ outweighed the repulsion; this led to the constraint of Sec.~\ref{sec:barrier}. (2)~The constraint alone still failed when a third drone pushed the follower forward, which led to the give-way rule; in the same runs a healthy pearl stuck behind the stalled one was voted off, which led to the excuse rule. (3)~Drones that braked on losing their link made their followers brake and bunch to about 2\,m. Sinking before stopping removed this. (4)~With fixed eviction limits, healthy drones were voted off in nearly every run at $\eta=2$; accuracy-scaled limits and expiring accusations cured it. All tuning used seeds below 1000 and every result reported here uses seeds from 1000 up. The fault types and their parameters, however, were the same during tuning.
+Five parts of the method exist because earlier versions failed. (1)~With repulsion alone, a pearl that nearly stopped was hit by its follower, because the drag toward $v_s$ outweighed the repulsion; this led to the constraint of Sec.~\ref{sec:barrier}. (2)~The constraint alone still failed when a third drone pushed the follower forward, which led to the give-way rule; in the same runs a healthy pearl held up by the stalled one was sometimes voted off, so only the furthest-behind pearl can now be accused of stalling. (3)~Drones that braked on losing their link made their followers brake and bunch to about 2\,m. Sinking before stopping removed this. (4)~With fixed eviction limits, healthy drones were voted off in nearly every run at $\eta=2$; accuracy-scaled limits and expiring accusations cured it. (5)~A full study on a first set of held-out seeds gave no success at all with ten drones, against 100\% with five on the same scenarios. The cause was not the string dynamics: during take-off each drone discovered its peers one packet at a time and drifted toward the slots of a smaller swarm. Slots are now fixed until launch. Because that study informed the fix, it was discarded. All development used seeds below 2000 and every result reported here uses seeds from 2000 up. The fault types and their parameters, however, were the same during tuning.
 
 \section{Limitations}
 No part of this study ran on ArduPilot or on hardware. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.

@@ -15,6 +15,9 @@ def cells(group, seeds):
     d = dict(n=5, eta=1.0, shape="column", variant="full")
     if group == "dev":
         g = [dict(d, scenario=s, eta=e) for e in (1.0, 2.0, 3.0) for s in ("nominal", "drift", "spoofed", "erratic", "outage", "stalled")]
+    elif group == "dev2":
+        g = [dict(d, scenario=s, n=n) for n in (7, 10) for s in ("nominal", "drift")] + [dict(d, scenario="stalled")] \
+            + [dict(d, scenario=s, eta=2.0) for s in ("stalled", "outage")]
     elif group == "main":
         g = [dict(d, scenario=s) for s in SCENARIOS]
     elif group == "tight":
@@ -30,7 +33,7 @@ def cells(group, seeds):
         g = [dict(d, scenario=s, shape=h) for h in ("column", "line", "vee") for s in ("nominal", "slow", "drift", "offline", "landing")]
     return [dict(c, seed=s) for s in range(SEED0, SEED0 + seeds) for c in g]
 
-SEED0 = int(os.environ.get("SEED0", 1000))   # development used seeds < 1000; the paper uses 1000+
+SEED0 = int(os.environ.get("SEED0", 2000))   # development used seeds < 2000; the paper uses 2000+
 KEY = ("scenario", "n", "eta", "shape", "variant", "seed")
 def key(c): return tuple(c[k] for k in KEY)
 

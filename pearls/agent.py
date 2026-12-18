@@ -57,6 +57,7 @@ class Params:
     t_forget: float = 5.0        # an accusation lapses this long after the evidence ends
     t_dev: float = 2.0
     t_stall: float = 8.0
+    t_launch: float = 40.0       # drones still on the ground by then are left behind
     t_hold: float = 20.0         # isolated pearl waits this long below the string
     drop: float = 12.0
     t_sink: float = 3.5          # leaving pearl keeps its speed while sinking, then brakes
@@ -142,6 +143,7 @@ class Agent:
         self.tension = 0.0
         self.last_t = None
         self.land = False
+        self.launched = False                 # string has started to move
         self.sigma = 0.5                      # own horizontal accuracy (GPS_RAW_INT.h_acc), m
 
     def hear(self, pkt):
@@ -162,7 +164,8 @@ class Agent:
             return list(range(self.n0))
         act = [(self.key, self.id)]
         for j, q in self.peers.items():
-            if t - q.pkt.t < pr.t_lost and q.pkt.status != LEFT and j not in self.cut:
+            if t - q.pkt.t < pr.t_lost and q.pkt.status != LEFT and j not in self.cut \
+                    and not (t > pr.t_launch and q.pkt.status == TAKEOFF):
                 act.append((q.pkt.key, j))
         return [j for _, j in sorted(act)]
 
@@ -218,15 +221,9 @@ class Agent:
                 q.rres += (res - q.rres) * min(1, dt / 1.0)
             q.t_rng = q.t_rng + dt if q.rres > range_max else 0.0
             stalled = q.lag > 2 * pr.lag0 and q.speed < pr.v_stall
-            if stalled and not excused:
-                # held up behind another lagging pearl? then that one is to blame, not j
-                for i in active:
-                    qi = self.peers.get(i)
-                    if i == j or i == self.id or qi is None or qi.pkt.status != FLY:
-                        continue
-                    gap = qi.pkt.p - pj
-                    if qi.lag > pr.lag0 and qi.speed < pr.v_stall and 0 < gap @ tan < 1.5 * pr.spacing:
-                        excused = True
+            # everyone slows behind (or is tied to) a stalled pearl: blame only the furthest behind
+            if stalled and q.lag < max([self.me.lag] + [self.peers[i].lag for i in active if i != self.id]):
+                stalled = False
             q.t_stall = q.t_stall + dt if stalled and not excused else 0.0
             for cond, why in ((q.t_dev > pr.t_dev, "deviation"), (q.t_rng > pr.t_dev, "range"),
                               (q.t_stall > pr.t_stall, "stall")):
@@ -352,7 +349,7 @@ class Agent:
             else:
                 d = tgt - q.off
                 h = math.hypot(*d)
-                q.off = tgt if h <= pr.retie * dt else q.off + d * (pr.retie * dt / h)
+                q.off = tgt if h <= pr.retie * dt or not self.launched else q.off + d * (pr.retie * dt / h)
 
         fresh = {j: self.peers[j].pkt for j in active
                  if j != self.id and j in self.peers and t - self.peers[j].pkt.t < pr.t_lost}
@@ -372,12 +369,13 @@ class Agent:
             q.speed += (float(vj @ tan) - q.speed) * min(1, dt / 0.8)
             if q.lag > worst and j not in self.accused:
                 worst, worst_speed = q.lag, q.speed
-        if pr.detect and self.status == FLY:
+        if pr.detect and self.status == FLY and self.launched:
             self._monitor(t, dt, p, ranges, active, obstacles)
 
         # string speed governor + median consensus on (theta, vref)
         ready = self.status >= FLY and all(k.status >= FLY for k in fresh.values()) and t > 5
         if ready:
+            self.launched = True
             tgt = pr.v_cruise
             if pr.adapt and worst > pr.lag0:
                 tgt = min(tgt, max(0.0, worst_speed - pr.k_lag * (worst - pr.lag0)))
@@ -389,6 +387,10 @@ class Agent:
                 self.vref += pr.k_cons * dt * (vr - self.vref)
                 self.theta += max(-3, min(3, pr.k_cons * (th - self.theta))) * dt
             self.theta = min(self.theta + self.vref * dt, self.path.length)
+
+        if self.status == TAKEOFF:            # the autopilot is climbing; do not wind up
+            self.vsp = np.zeros(3)
+            return self.vsp, np.zeros(3)
 
         # forces on this pearl
         slot, tan = self.path.slot(self.theta + self.me.off[0], self.me.off[1])
