@@ -4,6 +4,7 @@ This is NOT ArduPilot. It is a thrust-vector quadrotor model (tilt lag, drag,
 wind) with a PI velocity loop and noisy navigation output. Commands come in and
 telemetry goes out only as MAVLink 2 bytes, so the swarm layer cannot see truth.
 """
+import binascii
 import math
 import os
 
@@ -11,6 +12,19 @@ os.environ.setdefault("MAVLINK20", "1")
 import numpy as np
 from pymavlink.dialects.v20 import ardupilotmega as mav
 
+# pymavlink's pure-Python X.25 checksum dominates run time; same result via binascii (C).
+_REV8 = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
+
+
+def _rev16(x):
+    return _REV8[x & 255] << 8 | _REV8[x >> 8]
+
+
+def _accumulate(self, buf):
+    self.crc = _rev16(binascii.crc_hqx(bytes(buf).translate(_REV8), _rev16(self.crc)))
+
+
+mav.x25crc.accumulate = _accumulate
 G = 9.81
 LAT0, LON0 = -35.363262, 149.165237  # ArduPilot's public default SITL location
 M_LAT = 111319.49
@@ -125,6 +139,10 @@ class Fleet:
 
     def telemetry(self, i, heartbeat=False):
         if heartbeat:
+            # the receiver's own 1-sigma accuracy estimate; it knows nothing about spoofing
+            acc = int(math.hypot(self.noise.gps_bias, self.noise.gps_white) * 1000)
+            self._send(i, self.io[i].gps_raw_int_encode(
+                int(self.t * 1e6), 3, 0, 0, 0, 65535, 65535, 65535, 65535, 12, 0, acc, acc, 0, 0, 0))
             base = mav.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | (
                 mav.MAV_MODE_FLAG_SAFETY_ARMED if self.armed[i] else 0)
             self._send(i, self.io[i].heartbeat_encode(

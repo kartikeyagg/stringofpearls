@@ -48,6 +48,8 @@ def run(scenario="nominal", n=5, eta=1.0, seed=0, variant="full", shape=None, le
                 for m in rx[i].parse_buffer(fleet.drain(i)) or []:
                     if m.get_type() == "GLOBAL_POSITION_INT":
                         nav[i] = from_global(m)
+                    elif m.get_type() == "GPS_RAW_INT":
+                        agents[i].sigma = m.h_acc * 1e-3
             for i in range(n):
                 a = agents[i]
                 while air[i] and air[i][0][0] <= t:

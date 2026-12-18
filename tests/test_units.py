@@ -81,3 +81,15 @@ def test_linear_string_is_stable(n):
         assert (1 + q.b * tau) * (q.b + q.c * mu) > tau * (q.kp + q.ks * mu)
         r = np.roots([tau, 1 + q.b * tau, q.b + q.c * mu, q.kp + q.ks * mu])
         assert r.real.max() < 0
+
+
+def test_fast_checksum_matches_reference_bitwise_crc():
+    from pymavlink.dialects.v20.ardupilotmega import x25crc
+    data = bytes(np.random.default_rng(0).integers(0, 256, 300, dtype=np.uint8))
+    for cut in (0, 1, 7, 300):
+        ref = 0xFFFF
+        for b in data[:cut]:
+            ref ^= b
+            for _ in range(8):
+                ref = ref >> 1 ^ (0x8408 if ref & 1 else 0)
+        assert x25crc(data[:cut]).crc == ref

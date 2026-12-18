@@ -36,6 +36,7 @@ class Params:
     d_member: float = 5.0
     d_other: float = 6.0
     a_brake: float = 2.0
+    t_react: float = 0.5         # velocity-loop + radio reaction time
     k_bar: float = 2.5
     a_emerg: float = 5.0
     # string speed governor
@@ -50,10 +51,15 @@ class Params:
     dev_max: float = 6.0
     range_max: float = 2.5
     v_stall: float = 2.0
+    k_out: float = 3.0           # ...and this many times the typical peer's value
+    k_sig_dev: float = 6.0       # ...and these many position-accuracy sigmas
+    k_sig_rng: float = 5.0
+    t_forget: float = 5.0        # an accusation lapses this long after the evidence ends
     t_dev: float = 2.0
     t_stall: float = 8.0
     t_hold: float = 20.0         # isolated pearl waits this long below the string
     drop: float = 12.0
+    t_sink: float = 3.5          # leaving pearl keeps its speed while sinking, then brakes
     # switches for baselines / ablations
     links: bool = True
     adapt: bool = True
@@ -114,6 +120,7 @@ class Peer:
     t_dev: float = 0.0
     t_rng: float = 0.0
     t_stall: float = 0.0
+    t_acc: float = -1e9          # last time the evidence against this peer held
 
 
 class Agent:
@@ -135,6 +142,7 @@ class Agent:
         self.tension = 0.0
         self.last_t = None
         self.land = False
+        self.sigma = 0.5                      # own horizontal accuracy (GPS_RAW_INT.h_acc), m
 
     def hear(self, pkt):
         q = self.peers.get(pkt.id)
@@ -170,10 +178,25 @@ class Agent:
             if yes > len(voters) / 2:
                 self.cut.add(j)
 
+    def _limits(self, active):
+        """Eviction thresholds: a fault must stand out from the group, not just from zero.
+
+        If this drone's own navigation is off, or noise is high, all peers look bad alike and
+        the typical (lower-median) value rises with them, so nobody is accused.
+        """
+        out = []
+        pr = self.par
+        for name, floor in (("dev", max(pr.dev_max, pr.k_sig_dev * self.sigma)),
+                            ("rres", max(pr.range_max, pr.k_sig_rng * self.sigma))):
+            x = sorted(getattr(self.peers[j], name) for j in active if j != self.id and j in self.peers)
+            out.append(max(floor, pr.k_out * x[(len(x) - 1) // 2]) if x else floor)
+        return out
+
     def _monitor(self, t, dt, p, ranges, active, obstacles):
         pr = self.par
+        dev_max, range_max = self._limits(active)
         for j in active:
-            if j == self.id or j in self.accused:
+            if j == self.id:
                 continue
             q = self.peers[j]
             if q.pkt.status != FLY:
@@ -189,11 +212,11 @@ class Agent:
             # a pearl dodging a known obstacle, or climbing back after re-joining, is excused
             excused = any(np.hypot(*(pj - o)[:2]) < pr.r_other + 6 for o, _ in obstacles) \
                 or t - q.pkt.key < 25 * (q.pkt.key > 0)
-            q.t_dev = q.t_dev + dt if q.dev > pr.dev_max and not excused else 0.0
+            q.t_dev = q.t_dev + dt if q.dev > dev_max and not excused else 0.0
             if j in ranges:
                 res = abs(ranges[j] - float(np.linalg.norm(pj - p)))
                 q.rres += (res - q.rres) * min(1, dt / 1.0)
-            q.t_rng = q.t_rng + dt if q.rres > pr.range_max else 0.0
+            q.t_rng = q.t_rng + dt if q.rres > range_max else 0.0
             stalled = q.lag > 2 * pr.lag0 and q.speed < pr.v_stall
             if stalled and not excused:
                 # held up behind another lagging pearl? then that one is to blame, not j
@@ -210,7 +233,12 @@ class Agent:
                 if cond:
                     self.accused.add(j)
                     self.cut_reason[j] = why
+                    q.t_acc = t
                     break
+            else:
+                if j in self.accused and t - q.t_acc > pr.t_forget:
+                    self.accused.discard(j)
+                    self.cut_reason.pop(j, None)
 
     def _obstacles(self, t, active):
         """Last-known / predicted positions of drones that are no longer pearls."""
@@ -223,9 +251,9 @@ class Agent:
                 if k.p[2] > 1.0:
                     out.append((k.p + k.v * age, k.v))
             elif age < 45 and k.p[2] > 1.0 and k.status != DONE:
-                # protocol: an isolated pearl coasts t_lost, then brakes (~2.5 m/s^2) and sinks
-                coast = min(age, self.par.t_lost)
-                tb = min(max(0.0, age - self.par.t_lost), float(np.hypot(*k.v[:2])) / 2.5)
+                # protocol: an isolated pearl sinks at constant forward speed, then brakes
+                coast = min(age, self.par.t_lost + self.par.t_sink)
+                tb = min(max(0.0, age - coast), float(np.hypot(*k.v[:2])) / 2.5)
                 pos = k.p + k.v * (coast + tb)
                 sp = float(np.hypot(*k.v[:2]))
                 if sp > 0.1:
@@ -249,7 +277,8 @@ class Agent:
     def _barrier(self, acc, p, v, q, vq, d_safe):
         """Project acc so the gap to q can never close faster than it can be braked.
 
-        Allowed closing speed: sqrt(2 a (h - d_safe)) outside d_safe, opening inside it.
+        Allowed closing speed w solves w t_react + w^2 / (2 a) = h - d_safe outside d_safe;
+        inside it the gap must open.
         This is a constraint, not a force: the other terms cannot outvote it.
         """
         d = q - p
@@ -260,7 +289,8 @@ class Agent:
             return acc
         u = np.array([d[0], d[1], 0]) / h
         gap = h - d_safe
-        allow = math.sqrt(2 * self.par.a_brake * gap) if gap > 0 else 0.8 * gap
+        at = self.par.a_brake * self.par.t_react
+        allow = math.sqrt(at * at + 2 * self.par.a_brake * gap) - at if gap > 0 else 0.8 * gap
         over = max(float((v - vq) @ u), float((self.vsp - vq) @ u)) - allow
         if over <= 0:
             return acc
@@ -287,7 +317,8 @@ class Agent:
                 self.status, self.land = LEFT, True
                 return None
             tgt = self.path.alt - pr.drop
-            acc = np.array([-pr.b * self.vsp[0], -pr.b * self.vsp[1],
+            brake = pr.b if t - self.t_iso > pr.t_sink else 0.0   # sink clear of followers first
+            acc = np.array([-brake * self.vsp[0], -brake * self.vsp[1],
                             pr.b * (np.clip(0.8 * (tgt - p[2]), -2.5, 2.5) - self.vsp[2])])
             acc = clamp(acc * 2, pr.a_max)
             self.vsp = self.vsp + acc * dt
@@ -387,10 +418,11 @@ class Agent:
         for o, _ in obstacles:
             acc = acc + self._repel(p, o, pr.r_other)
         acc = clamp(acc, pr.a_max)
+        wide = 3 * max(0.0, self.sigma - 0.5)      # poorer navigation, wider safety radius
         # give-way rule: whoever is behind yields. Constraints from ahead are applied last, so
         # a pearl is never pushed into the one in front by the one behind it.
-        cons = [(k.p + k.v * (t - k.t), k.v, pr.d_member) for k in fresh.values()]
-        cons += [(o, vo, pr.d_other) for o, vo in obstacles]
+        cons = [(k.p + k.v * (t - k.t), k.v, pr.d_member + wide) for k in fresh.values()]
+        cons += [(o, vo, pr.d_other + wide) for o, vo in obstacles]
         cons = sorted(((float((c[0] - p) @ tan), c) for c in cons), key=lambda x: x[0])
         for ahead, (q, vq, ds) in cons:
             if ahead > -0.5 * ds or float(np.hypot(*(q - p)[:2])) < ds:

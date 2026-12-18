@@ -84,6 +84,8 @@ def pearl(i, n, master, epoch, scenario, length, radio=None, status=None):
             ty = m.get_type()
             if ty == "GLOBAL_POSITION_INT":
                 nav = from_global(m)
+            elif ty == "GPS_RAW_INT" and getattr(m, "h_acc", 0):
+                agent.sigma = m.h_acc * 1e-3
             elif ty == "HEARTBEAT" and m.get_srcComponent() == 1:
                 armed, mode = bool(m.base_mode & mav.MAV_MODE_FLAG_SAFETY_ARMED), m.custom_mode
             elif ty == "COMMAND_ACK" and m.command == mav.MAV_CMD_NAV_TAKEOFF and m.result == 0:
