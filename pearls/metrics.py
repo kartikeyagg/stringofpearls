@@ -4,6 +4,7 @@ import math
 import numpy as np
 
 from .agent import DONE, slots
+from .airframes import CLEARANCE
 
 
 def shape_error(p, order, path, shape, d):
@@ -40,13 +41,18 @@ def evaluate(r, settle=2.5):
                     order = [j for j in order if j != f.drone] + [f.drone]
         err[k] = shape_error(p[k], order, path, par.shape, par.spacing)
     ok = ~np.isnan(err)
-    # separation between any two airborne drones, including the faulty one
+    # separation between any two airborne drones, including the faulty one. With an airframe
+    # it is the edge-to-edge gap between envelopes, and a collision is a gap under 1 m.
+    af = r.get("airframe")
+    body = 2 * af.radius if af is not None else 0.0
+    limit = CLEARANCE if af is not None else 2.0
+    tol = min(6.0, 0.75 * par.spacing) if af is not None else 6.0
     sep, sep_h = np.inf, np.inf
     iu = [(a, b) for a in range(n) for b in range(a + 1, n)]
     for a, b in iu:
         both = (p[:, a, 2] > 2) & (p[:, b, 2] > 2) & (np.arange(len(t)) >= 0)
         if both.any():
-            d = np.linalg.norm(p[both, a] - p[both, b], axis=1).min()
+            d = np.linalg.norm(p[both, a] - p[both, b], axis=1).min() - body
             sep = min(sep, d)
             if a in keep and b in keep:
                 sep_h = min(sep_h, d)
@@ -87,10 +93,11 @@ def evaluate(r, settle=2.5):
         scenario=r["scenario"] if isinstance(r["scenario"], str) else sc.title, n=n, eta=r["eta"],
         seed=r["seed"], variant=r["variant"], shape=par.shape,
         arrived=bool(arrived), goal_err=goal_err,
-        success=bool(arrived and goal_err < 6.0 and sep > 2.0),
-        collision=bool(sep <= 2.0), min_sep=float(sep), min_sep_members=float(sep_h),
+        success=bool(arrived and goal_err < tol and sep > limit),
+        collision=bool(sep <= limit), frame=r.get("frame"), speed=r.get("speed"), spacing=par.spacing, min_sep=float(sep), min_sep_members=float(sep_h),
         rms_err=float(np.sqrt(np.nanmean(err ** 2))) if ok.any() else math.nan,
         peak_err=float(np.nanmax(err)) if ok.any() else math.nan,
         final_err=float(np.mean(err[last])) if last else math.nan,
-        reform=float(reform), t_mission=float(t[i1] - t[i0]),
+        reform=float(reform), t_mission=float(t[i1] - t[i0]), t_arrive=float(t[i1]),
+        t_total=float(t[-1]),
         false_cuts=len(cut_truth - lost), loss=r["loss"], err=err)

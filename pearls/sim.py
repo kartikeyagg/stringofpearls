@@ -7,7 +7,8 @@ import numpy as np
 from . import link
 from .agent import Agent, DONE, FLY, LEFT, Params, VARIANTS, slots
 from .path import Path
-from .scenarios import SCENARIOS, apply
+from .airframes import AIRFRAMES, params_for
+from .scenarios import SCENARIOS, apply, at_speed
 from .vehicle import GUIDED, LAND, Fleet, Noise, codec, from_global
 
 DT, CTRL = 0.02, 5            # 50 Hz physics, 10 Hz control / radio
@@ -18,14 +19,22 @@ def make_path(route, length=1000.0):
 
 
 def run(scenario="nominal", n=5, eta=1.0, seed=0, variant="full", shape=None, length=1000.0,
-        t_max=420.0, params=None):
+        t_max=420.0, params=None, frame=None, speed=None, spacing=None):
+    """frame/speed/spacing (all or none) select an airframe from pearls/airframes.py, a cruise
+    speed and a link length; the controller limits and the fault timing follow from them."""
     sc = SCENARIOS[scenario] if isinstance(scenario, str) else scenario
-    par = Params(**{"shape": shape or sc.shape, **VARIANTS[variant], **(params or {})})
+    af, tuned = None, {}
+    if frame is not None:
+        af = AIRFRAMES[frame]
+        tuned = params_for(frame, speed, spacing)
+        sc = at_speed(sc, speed)
+        t_max = max(t_max, 170.0 + 2.2 * length / speed)
+    par = Params(**{"shape": shape or sc.shape, **tuned, **VARIANTS[variant], **(params or {})})
     path = make_path(sc.route, length)
     rng = np.random.default_rng(seed)
     noise = Noise(eta)
     p0 = [path.slot(a, l)[0] * (1, 1, 0) for a, l in slots(n, par.shape, par.spacing)]
-    fleet = Fleet(p0, noise, rng)
+    fleet = Fleet(p0, noise, rng, af)
     agents = [Agent(i, n, path, par) for i in range(n)]
     tx = [codec(i + 1, 191) for i in range(n)]      # companion computers (send)
     rx = [codec(255, 191) for _ in range(n)]        # telemetry parser on each companion
@@ -96,4 +105,5 @@ def run(scenario="nominal", n=5, eta=1.0, seed=0, variant="full", shape=None, le
         fleet.step(DT)
     log = {k: np.array(v) for k, v in log.items()}
     return dict(log=log, agents=agents, path=path, sc=sc, par=par, n=n, eta=eta, seed=seed,
-                variant=variant, scenario=scenario, loss=lost / max(1, sent))
+                variant=variant, scenario=scenario, loss=lost / max(1, sent),
+                frame=frame, speed=speed, airframe=af)
