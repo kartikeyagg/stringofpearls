@@ -102,8 +102,11 @@ def params_for(frame, v_cruise, spacing):
         d_other=d_member + 1.0,
         r_member=min(d_member + 1.0, 0.95 * spacing),
         r_other=d_member + 4.0,
-        v_stall=0.25 * v_cruise,
+        v_stall=0.25 * v_fly(frame, v_cruise, spacing),   # a quarter of the speed actually flown
         use_range=True,
+        rss=True,
+        a_lead=af.a_lim,                # same airframe ahead: brakes at most at the shaping limit
+        a_follow=af.a_lim,
         k_stall=1.0,                    # a slow string never builds 2 lag0 of lag
         a_dec=min(1.5, 0.6 * a_max),
     )
@@ -120,5 +123,12 @@ def stopping_distance(frame, v, t_react=None):
 def v_headway(frame, spacing):
     """Largest cruise speed at which a column link of this length still covers the follower's
     reaction distance when the pearl ahead brakes at the autopilot limit (equal braking)."""
-    p = params_for(frame, 1.0, spacing)
-    return (spacing - p["d_member"]) / p["t_react"]
+    af = AIRFRAMES[frame]
+    d_body = 2 * af.radius
+    d_member = d_body + min(5.0, max(2.0, 0.45 * (spacing - d_body)))
+    return (spacing - d_member) / (0.3 + af.tau)
+
+
+def v_fly(frame, v_cruise, spacing):
+    """Cruise speed the column will actually fly: the request, or the headway cap if lower."""
+    return min(v_cruise, 0.9 * v_headway(frame, spacing))

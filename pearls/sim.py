@@ -7,7 +7,7 @@ import numpy as np
 from . import link
 from .agent import Agent, DONE, FLY, LEFT, Params, VARIANTS, slots
 from .path import Path
-from .airframes import AIRFRAMES, params_for
+from .airframes import AIRFRAMES, params_for, v_fly as v_fly_
 from .scenarios import SCENARIOS, apply, at_speed
 from .vehicle import GUIDED, LAND, Fleet, Noise, codec, from_global
 
@@ -27,8 +27,12 @@ def run(scenario="nominal", n=5, eta=1.0, seed=0, variant="full", shape=None, le
     if frame is not None:
         af = AIRFRAMES[frame]
         tuned = params_for(frame, speed, spacing)
-        sc = at_speed(sc, speed)
-        t_max = max(t_max, 170.0 + 2.2 * length / speed)
+        v_fly = v_fly_(frame, speed, spacing)   # what the headway cap will allow
+        if not (params or {}).get("rss", True):  # ablation: plain closing-speed barrier, no cap
+            v_fly = speed
+            tuned["v_stall"] = 0.25 * speed
+        sc = at_speed(sc, v_fly)
+        t_max = max(t_max, 170.0 + 2.2 * length / v_fly)
     par = Params(**{"shape": shape or sc.shape, **tuned, **VARIANTS[variant], **(params or {})})
     path = make_path(sc.route, length)
     rng = np.random.default_rng(seed)

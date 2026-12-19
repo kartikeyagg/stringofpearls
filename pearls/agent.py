@@ -63,7 +63,9 @@ class Params:
     drop: float = 12.0
     t_sink: float = 3.5          # leaving pearl keeps its speed while sinking, then brakes
     # switches for baselines / ablations
-    headway: bool = False        # cap string speed so each link covers the reaction distance
+    rss: bool = False            # also assume the drone ahead may brake at a_lead at any time
+    a_lead: float = 5.6
+    a_follow: float = 5.0
     use_range: bool = False      # tighten the constraint with inter-drone ranges
     links: bool = True
     adapt: bool = True
@@ -304,6 +306,14 @@ class Agent:
         at = self.par.a_brake * self.par.t_react
         allow = math.sqrt(at * at + 2 * self.par.a_brake * gap) - at if gap > 0 else 0.8 * gap
         over = max(float((v - vq) @ u), float((self.vsp - vq) @ u)) - allow
+        if self.par.rss:
+            # responsibility-sensitive form: we must be able to stop behind q even if q brakes now
+            # at its full limit a_lead; our own braking is a_follow after t_react
+            af, al = self.par.a_follow, self.par.a_lead
+            budget = gap + max(0.0, float(vq @ u)) ** 2 / (2 * al)
+            at = af * self.par.t_react
+            allow2 = math.sqrt(at * at + 2 * af * budget) - at if budget > 0 else 0.8 * budget
+            over = max(over, max(float(v @ u), float(self.vsp @ u)) - allow2)
         if over <= 0:
             return acc
         return acc - (max(0.0, float(acc @ u)) + self.par.k_bar * over) * u
@@ -395,8 +405,8 @@ class Agent:
             if pr.adapt and worst > pr.lag0:
                 tgt = min(tgt, max(0.0, worst_speed - pr.k_lag * (worst - pr.lag0)))
             tgt = min(tgt, math.sqrt(2 * 0.8 * max(0.0, self.path.length - self.theta)))
-            if pr.headway:                    # follower must out-brake a leader braking at full rate
-                tgt = min(tgt, max(pr.v_stall, (pr.spacing - pr.d_member) / pr.t_react))
+            if pr.rss and pr.shape == "column":   # headway cap: ask only for a speed every link can absorb
+                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / pr.t_react))
             self.vref += max(-pr.a_dec * dt, min(pr.a_acc * dt, tgt - self.vref))
             if fresh and not pr.leader_follower:
                 th = float(np.median([k.theta + k.vref * (t - k.t) for k in fresh.values()] + [self.theta]))

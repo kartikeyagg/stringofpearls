@@ -1,6 +1,8 @@
+\pdfoutput=1
 \documentclass[conference]{IEEEtran}
 \usepackage{amsmath,amssymb,graphicx,booktabs,algorithm,algpseudocode,url,cite}
 \input{numbers}
+\input{numbers_fleet}
 \graphicspath{{figures/}}
 \newcommand{\vect}[1]{\mathbf{#1}}
 \makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
@@ -62,7 +64,7 @@ Both sides are affine in $\mu$. The condition therefore holds for every $\mu\ge0
 b(1+b\tau)>\tau k_p \quad\text{and}\quad c(1+b\tau)\ge\tau k_s .
 \label{eq:cond}
 \end{equation}
-\emph{This does not involve $n$}: losing or adding pearls cannot destabilise the linearised string. With $k_p=0.35$, $b=1.2$, $k_s=0.25$, $c=0.40$ and an assumed $\tau=0.6$\,s, the inequalities read $2.06>0.21$ and $0.69>0.15$. Re-tying slides slots at no more than 2\,m/s, so it enters as a bounded disturbance, not a jump. The result is local: it does not cover saturation, delay or the constraint below, which are tested by simulation.
+\emph{This does not involve $n$}: losing or adding pearls cannot destabilise the linearised string. With $k_p=0.35$, $b=1.2$, $k_s=0.25$ and $c=0.40$ they read $1.2+1.44\tau>0.35\tau$ and $0.4+0.48\tau\ge0.25\tau$, which hold for \emph{every} $\tau>0$. The same gains therefore serve a 0.5\,kg racing quad and a 35\,kg lifter (Sec.~\ref{sec:fleet}), whose velocity loops differ several-fold in speed. Re-tying slides slots at no more than 2\,m/s, so it enters as a bounded disturbance, not a jump. The result is local: it does not cover saturation, delay or the constraint below, which are tested by simulation.
 
 \subsection{Closing-speed constraint}
 \label{sec:barrier}
@@ -71,6 +73,19 @@ Forces can be outvoted by other forces, so separation is also enforced as a cons
 w\,t_r+\frac{w^2}{2a_b}=h-d_{\text{safe}},
 \end{equation}
 that is, reaction distance plus braking distance. If it does, the component of $\vect a_i$ along $\hat{\vect e}$ is removed and braking is added. Inside $d_{\text{safe}}$ the gap must open. The radius $d_{\text{safe}}$ is 5\,m for pearls and 6\,m for other drones, and widens by $3(\sigma-0.5\,\text{m})$ when the reported accuracy $\sigma$ is worse than 0.5\,m. Constraints are applied from rear to front, so the one ahead has the final say and a pearl is not pushed into the drone in front by the one behind (the \emph{give-way rule}). With noise, delay and finite acceleration this is not a formal guarantee.
+
+\textbf{Ranging.} The navigation errors of two drones add, so at short links $h$ from GNSS can overstate the true gap by a metre or more. When a drone carries an inter-drone ranging radio, $h$ is replaced by $\min(h,\rho)$, where $\rho$ is the measured range. This only tightens the constraint.
+
+\textbf{Headway.} The constraint assumes that the drone ahead keeps its velocity. Suppose instead that it brakes at the autopilot's limit $a_L$ from cruise speed $v$, and that its follower notices after $t_r$ and brakes at $a_F$. The follower then closes by
+\begin{equation}
+\Delta=v\,t_r+\frac{v^2}{2}\Big(\frac1{a_F}-\frac1{a_L}\Big),
+\end{equation}
+which is $v\,t_r$ for equal limits. A column link of length $d$ absorbs this only if $d-d_{\text{safe}}\ge\Delta$, that is, if
+\begin{equation}
+v\le v_{\text{hw}}(d)=\frac{d-d_{\text{safe}}}{t_r}.
+\label{eq:hw}
+\end{equation}
+The optional \emph{headway cap} adds $v_s^\star\le\max(v_{\text{stall}},v_{\text{hw}})$ to the speed governor of Sec.~\ref{sec:faults}. It is studied separately in Sec.~\ref{sec:fleet}.
 
 \section{Handling Faults}
 \label{sec:faults}

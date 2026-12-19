@@ -33,17 +33,17 @@ def cells(group, seeds):
     elif group == "shape":
         g = [dict(d, scenario=s, shape=h) for h in ("column", "line", "vee") for s in ("nominal", "slow", "drift", "offline", "landing")]
     elif group == "fleet":    # every scenario x airframe x cruise speed x link length
-        g = [dict(d, scenario=s, frame=f, speed=v, spacing=x, headway=False) for f in FRAMES for v in SPEEDS
+        g = [dict(d, scenario=s, frame=f, speed=v, spacing=x, barrier="rss") for f in FRAMES for v in SPEEDS
              for x in GAPS for s in SCENARIOS]
-    elif group == "headway":  # the same, with the headway cap, where the cap binds
-        g = [dict(d, scenario=s, frame=f, speed=v, spacing=x, headway=True) for f in FRAMES for v in SPEEDS
-             for x in GAPS for s in SCENARIOS if v > v_headway(f, x)]
+    elif group == "fleet_cv":  # ablation: closing-speed barrier that assumes the drone ahead keeps its speed
+        g = [dict(d, scenario=s, frame=f, speed=v, spacing=x, barrier="cv") for f in FRAMES for v in SPEEDS
+             for x in GAPS for s in SCENARIOS]
     return [dict(c, seed=s) for s in range(SEED0, SEED0 + seeds) for c in g]
 
 FRAMES, SPEEDS, GAPS = list(AIRFRAMES), (2.0, 5.0, 10.0), (5.0, 10.0, 20.0)
 
 SEED0 = int(os.environ.get("SEED0", 2000))   # development used seeds < 2000; the paper uses 2000+
-KEY = ("scenario", "n", "eta", "shape", "variant", "seed", "frame", "speed", "spacing", "headway")
+KEY = ("scenario", "n", "eta", "shape", "variant", "seed", "frame", "speed", "spacing", "barrier")
 def key(c): return tuple(c.get(k) for k in KEY)
 
 def one(c):
@@ -51,10 +51,10 @@ def one(c):
         kw = {}
         if c.get("frame"):
             kw = dict(frame=c["frame"], speed=c["speed"], spacing=c["spacing"],
-                      params=dict(headway=True) if c["headway"] else None)
+                      params=dict(rss=False) if c["barrier"] == "cv" else None)
         r = run(c["scenario"], n=c["n"], eta=c["eta"], seed=c["seed"], variant=c["variant"], shape=c["shape"], **kw)
         m = evaluate(r); m.pop("err")
-        if c.get("frame"): m["headway"] = c["headway"]
+        if c.get("frame"): m["barrier"] = c["barrier"]
         m["reasons"] = [a.cut_reason for a in r["agents"]]
         return m
     except Exception as e:
