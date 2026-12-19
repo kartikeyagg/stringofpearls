@@ -109,7 +109,10 @@ def tables(R):
                SafeRuns=len(safe), SafeRate=f"{pct(safe):.1f}", SafeColl=sum(r["collision"] for r in safe),
                UnsRuns=len(uns), UnsRate=f"{pct(uns):.1f}", UnsColl=sum(r["collision"] for r in uns),
                NoArrive=sum(not r["arrived"] for r in base),
-               Coll20=sum(r["collision"] for r in base if r["spacing"] == 20.0))
+               CollTwenty=sum(r["collision"] for r in base if r["spacing"] == 20.0),
+               FleetMinGap=f"{min(r['min_sep'] for r in base):.2f}",
+               CapCells=sum(1 for kf in FR for v in SP for d in GP if v_fly(kf, v, d) < v - 1e-9),
+               FleetRMS=f"{np.median([r['rms_err'] for r in base]):.2f}")
     for d in GP:
         mac["Rate" + ["Five", "Ten", "Twenty"][GP.index(d)]] = f"{pct([r for r in base if r['spacing'] == d]):.1f}"
     for v in SP:
@@ -127,7 +130,9 @@ def tables(R):
                    np.max([r["t_mission"] for r in allv]), np.mean([r["t_mission"] for r in slow])]
             for d in GP:
                 per = " & ".join(f"{np.mean([r['t_mission'] for r in pick(R, scenario='nominal', speed=v, frame=kf, spacing=d)]):.0f}" for kf in FR)
-                f.write(f"{v:g} & {d:g} & {1000 / v:.0f} & {per} \\\\\n")
+                fl = " & ".join(f"{v_fly(kf, v, d):.1f}" for kf in FR)
+                al = np.mean([r["t_mission"] for r in base if r["speed"] == v and r["spacing"] == d and r["arrived"]])
+                f.write(f"{v:g} & {d:g} & {1000 / v:.0f} & {per} & {al:.0f} & {fl} \\\\\n")
             if v != SP[-1]: f.write("\\midrule\n")
             mac["TimeNom" + ["Two", "Five", "Ten"][SP.index(v)]] = f"{row[0]:.0f}"
             mac["TimeAll" + ["Two", "Five", "Ten"][SP.index(v)]] = f"{row[2]:.0f}"
@@ -137,7 +142,7 @@ def tables(R):
     have = {keyf(r) for r in cv}
     with open(f"{P}/table_barrier.tex", "w") as f:
         for kf in FR:
-            for cap, label in ((False, "fly as asked"), (True, "capped")):
+            for cap, label in ((False, "below"), (True, "above")):
                 b = [r for r in base if keyf(r) in have and r["frame"] == kf and (r["speed"] > 0.9 * v_headway(kf, r["spacing"]) + 1e-9) == cap]
                 a = [r for r in cv if r["frame"] == kf and (r["speed"] > 0.9 * v_headway(kf, r["spacing"]) + 1e-9) == cap]
                 if not a: continue
@@ -147,6 +152,7 @@ def tables(R):
     mac.update(CvRuns=len(cv), CvRate=f"{pct(cv):.1f}", CvColl=sum(r["collision"] for r in cv), CvBase=f"{pct(b):.1f}",
                CvBaseColl=sum(r["collision"] for r in b),
                CvCollSafe=sum(r["collision"] for r in cv if r["speed"] <= 0.9 * v_headway(r["frame"], r["spacing"])),
+               CvMinGap=f"{min(r['min_sep'] for r in cv):.1f}",
                CvCollUns=sum(r["collision"] for r in cv if r["speed"] > 0.9 * v_headway(r["frame"], r["spacing"])))
     # success per frame x spacing x speed, as text table for the appendix
     with open(f"{P}/table_fleet.tex", "w") as f:
@@ -175,4 +181,4 @@ def tables(R):
 
 if __name__ == "__main__":
     R = load()
-    table_airframes(); tables(R); grid_figure(R); scenario_figure(R); gap_figure(R)
+    table_airframes(); tables(R); grid_figure(R); gap_figure(R)

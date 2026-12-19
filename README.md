@@ -22,6 +22,26 @@ Five drones, 1 km, 1350 simulated missions in total:
 
 Swarms of 7 and 10 drones, and line and vee shapes, succeeded in all 50 runs each at nominal noise.
 
+### Real airframes, speeds and link lengths
+
+`pearls/airframes.py` models the EFT E610P (24 kg sprayer), ZMR250 (0.55 kg racer), Tarot 650 Sport
+(2.7 kg) and OMD Shadow (35 kg lifter): lean limit, autopilot acceleration limit, tilt lag, top
+speed, size. Every controller limit is derived from them. Each airframe flies all 15 scenarios at
+2, 5 and 10 m/s with 5, 10 and 20 m links (2700 runs, `results/fleet.jsonl`). A collision is an
+edge-to-edge gap under 1 m. Short links on large drones cannot absorb a hard-braking neighbour at
+speed, so the string is capped at the link's *headway speed* (paper, Eq. 9 and Table IV).
+
+```bash
+python scripts/study.py results/fleet.jsonl fleet 5           # main grid
+python scripts/study.py results/fleet_cv.jsonl fleet_cv 1     # ablation: old barrier, no cap
+python scripts/report_fleet.py
+```
+
+```python
+from pearls.sim import run; from pearls.metrics import evaluate
+evaluate(run("slow", frame="tarot650", speed=10.0, spacing=5.0))
+```
+
 ## Install
 
 ```bash
@@ -50,13 +70,14 @@ delay). 0 turns all noise off; the study goes up to 4.
 ```bash
 python scripts/study.py results/runs.jsonl main 20                          # resumable
 python scripts/study.py results/runs.jsonl noise,ablation,size,shape 10
-python scripts/report.py && (cd paper && latexmk -pdf paper.tex)
+python scripts/report.py && python scripts/report_fleet.py && bash paper/make_arxiv.sh
 ```
 
 `results/runs.jsonl` already holds every run in the paper, so the last line alone rebuilds it.
 
 ## Layout
 
+- `pearls/airframes.py`: airframe profiles and the controller limits derived from them
 - `pearls/agent.py`: the algorithm, one `Agent` per drone, with all gains in `Params`
 - `pearls/vehicle.py`: quadrotor and autopilot emulator, noise model
 - `pearls/sim.py`: deterministic lockstep simulator; `pearls/live.py`: real-time UDP

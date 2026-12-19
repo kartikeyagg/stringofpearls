@@ -12,7 +12,7 @@
 \maketitle
 
 \begin{abstract}
-We present a decentralised formation controller in which drones are pearls threaded on a virtual string that slides along a route. Link tension, an anchor to the string and drag against its motion give each pearl its velocity and acceleration commands. When a pearl slows, the whole string slows to the speed that pearl can hold. When a pearl misbehaves, its peers vote it off. When a pearl lands or falls silent, it sinks clear and the string re-ties, closing the gap. We derive a stability condition on the linearised string that does not depend on the number of drones. The controller is tested on a 1\,km mission with five drones in a lockstep simulator in which all commands, telemetry and peer traffic are MAVLink~2 bytes, with wind, navigation error, ranging noise, packet loss and delay. Over \MainRuns{} runs at nominal noise, covering 15 scenarios with \Seeds{} seeds each, all \MainOK{} end with every surviving drone in place at the goal and no pair closer than 2\,m. The vehicles are a quadrotor emulator that implements a subset of ArduCopter's GUIDED-mode interface, not ArduPilot itself; validation on ArduPilot and on hardware remains to be done.
+We present a decentralised formation controller in which drones are pearls threaded on a virtual string that slides along a route. Link tension, an anchor to the string and drag against its motion give each pearl its velocity and acceleration commands. When a pearl slows, the whole string slows to the speed that pearl can hold. When a pearl misbehaves, its peers vote it off. When a pearl lands or falls silent, it sinks clear and the string re-ties, closing the gap. We derive a stability condition on the linearised string that does not depend on the number of drones. The controller is tested on a 1\,km mission with five drones in a lockstep simulator in which all commands, telemetry and peer traffic are MAVLink~2 bytes, with wind, navigation error, ranging noise, packet loss and delay. Over \MainRuns{} runs at nominal noise, covering 15 scenarios with \Seeds{} seeds each, all \MainOK{} end with every surviving drone in place at the goal and no pair closer than 2\,m. We then model four real airframes, from a 0.55\,kg racing quadrotor to a 35\,kg lifter, with their own lean, acceleration, response and size limits. Each is flown at 2, 5 and 10\,m/s with 5, 10 and 20\,m links. A follower must be able to stop behind a pearl that brakes at full rate, which bounds the safe speed of a link (the headway speed). Capping the string at that speed, \FleetOK{} of \FleetRuns{} runs succeed and none brings two airframes within 1\,m. The vehicles are a multirotor emulator that implements a subset of ArduCopter's GUIDED-mode interface, not ArduPilot itself; validation on ArduPilot and on hardware remains to be done.
 \end{abstract}
 
 \section{Introduction}
@@ -25,7 +25,8 @@ The contributions are:
 \item a string-dynamics formation law that yields velocity and acceleration set-points directly, with a stability condition independent of swarm size (Sec.~\ref{sec:law});
 \item a speed governor, majority-vote eviction and re-tying rule covering slow, misbehaving, lost and returning drones (Sec.~\ref{sec:faults});
 \item a closing-speed constraint with a give-way rule, and a ``sink first, then stop'' departure, both introduced after simulation exposed near-collisions (Secs.~\ref{sec:barrier} and~\ref{sec:lessons});
-\item a seeded evaluation of \TotalRuns{} missions with noise sweep, ablations and two baselines (Sec.~\ref{sec:results}).
+\item a seeded evaluation of \TotalRuns{} missions with noise sweep, ablations and two baselines (Sec.~\ref{sec:results});
+\item a closed-form headway speed for a link of given length, and a study of four real airframes at three speeds and three link lengths (\FleetRuns{} missions) with limits taken from each airframe (Sec.~\ref{sec:fleet}).
 \end{itemize}
 
 \section{Related Work}
@@ -130,7 +131,7 @@ A peer is cut once a strict majority of the \emph{other} active pearls accuse it
 \end{algorithm}
 
 \section{Simulation}
-\textbf{Vehicles.} Each drone is a thrust-vector quadrotor model integrated at 50\,Hz, with 0.2\,s tilt lag, tilt-limited acceleration, quadratic drag and a PI velocity loop. It accepts the MAVLink messages an ArduCopter companion computer would send (mode change, arm, take-off, land, and local velocity and acceleration targets) and returns heartbeat and global position. \emph{It is an emulator written for this study, not ArduPilot}: it has no EKF, attitude dynamics beyond the lag, motor model, or ArduPilot failsafes.
+\textbf{Vehicles.} In this section each drone is a generic thrust-vector quadrotor model integrated at 50\,Hz, with 0.2\,s tilt lag, tilt-limited acceleration, quadratic drag and a PI velocity loop. It accepts the MAVLink messages an ArduCopter companion computer would send (mode change, arm, take-off, land, and local velocity and acceleration targets) and returns heartbeat and global position. \emph{It is an emulator written for this study, not ArduPilot}: it has no EKF, attitude dynamics beyond the lag, motor model, or ArduPilot failsafes.
 
 \textbf{Information.} Controllers receive only decoded MAVLink bytes and ranges. Ground truth is used for physics and scoring alone.
 
@@ -232,15 +233,55 @@ The velocity-loop gain is ArduCopter's default of 2, lowered to 1.5--1.6 for the
 The fault library was written for 8\,m/s. Each fault now starts at the same point of the route as before, lasts the same time, and a slow drone keeps the same fraction of the cruise speed actually flown. A pearl counts as stalled when it lags one $\ell_0$ behind its slot (two before) at under a quarter of that speed, because a slow string never builds up the larger lag.
 
 \subsection{Scoring}
-A run \emph{collides} if, at any instant while both are above 2\,m, the edge-to-edge gap between two envelopes, $\lVert\vect p_i-\vect p_j\rVert-2R$, is below 1\,m. It \emph{succeeds} if it does not collide and every surviving drone ends within $\min(6,\,0.75d)$\,m of its final slot. Flight time is measured from the moment the string starts to move until arrival; take-off adds 17\,s and landing about 20\,s.
+A run \emph{collides} if, at any instant while both are above 2\,m, the edge-to-edge gap between two envelopes, $\lVert\vect p_i-\vect p_j\rVert-2R$, is below 1\,m. It \emph{succeeds} if it does not collide and every surviving drone ends within $\min(6,\,0.75d)$\,m of its final slot. Flight time is measured from the moment the string starts to move until arrival; take-off to cruise height adds about 13\,s before it, and landing about 20\,s after it.
 
-\FleetResults
+\subsection{Results}
+\begin{figure*}[t]\centering\includegraphics[width=\textwidth]{fleet}
+\caption{Success rate (\%) by airframe, cruise speed and link length. Each cell pools 15 scenarios with \FleetSeeds{} seeds (75 runs). Where the headway cap is below the requested speed, the small label gives the speed actually flown.}\label{fig:fleet}\end{figure*}
+
+\begin{table*}[t]
+\centering\caption{Flight time in seconds, from the moment the string starts to move until it arrives, over 1\,km. ``Nominal'' columns: no fault, mean of \FleetSeeds{} seeds. ``All'': mean over every scenario, airframe and seed that arrived. Right: cruise speed actually flown (m/s)}\label{tab:time}
+\setlength{\tabcolsep}{4.5pt}\footnotesize
+\begin{tabular}{cccccccccccc}\toprule
+requested & link & $1000/v$ & \multicolumn{4}{c}{nominal flight time (s)} & all & \multicolumn{4}{c}{speed flown (m/s)}\\
+$v$ (m/s) & $d$ (m) & (s) & E610P & ZMR250 & Tarot & Shadow & (s) & E610P & ZMR250 & Tarot & Shadow\\\midrule
+\rows{table_time.tex}\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Overall.} \FleetOK{} of \FleetRuns{} runs succeed (\FleetRate\%; 95\% Wilson interval \FleetLo--\FleetHi\%), and Fig.~\ref{fig:fleet} shows that no airframe, speed or link length stands out. No run brings two envelopes within 1\,m; the smallest edge-to-edge gap in any run is \FleetMinGap\,m. The median RMS formation error is \FleetRMS\,m. Of the seven failures, four are radio outages at 2\,m/s with 10 or 20\,m links, in which the tail pearl was voted off for deviation while the returning drone dropped back past it. The other three are E610P strings with 20\,m links in which a weaving drone was never voted off. The airframe's 2.5\,m/s$^2$ limit shrinks the commanded $\pm$8\,m/s weave to a swing of about 7\,m, which crossed the 6\,m deviation limit only briefly, never for the required 2\,s. The swarm stayed safe in all seven, but finished with the wrong number of pearls. As in the first study, all runs share their seeds across scenarios, so the interval is somewhat too narrow.
+
+\textbf{What a link allows.} The headway speed of Eq.~\eqref{eq:hw} is below the requested speed in \CapCells{} of the 36 airframe, speed and link combinations (Table~\ref{tab:frames}, right). It depends mostly on size and response time. With 5\,m links the E610P and the Shadow, both 2\,m across with tilt lags of 0.3\,s or more, can fly no faster than 1.4--1.5\,m/s whatever is requested, because a 5\,m link leaves them only about 1\,m beyond their safety radius. The Tarot is held to 3.8\,m/s, and the ZMR250 to 6\,m/s only at 10\,m/s. With 10\,m links the two large airframes reach about 6\,m/s and the Tarot 9.3\,m/s. With 20\,m links nothing is capped. A 5\,m link on a 2\,m airframe is therefore usable, but only at walking pace.
+
+\textbf{Flight time.} Table~\ref{tab:time} gives the time for each requested speed. When the request can be flown, the nominal time is close to
+\begin{equation}
+T\approx\frac{L}{v}+\frac{v}{2a_{\text{acc}}}+\frac{v}{2\cdot0.8}+4\,\text{s},
+\end{equation}
+that is, cruise plus the start ramp ($a_{\text{acc}}=0.6$\,m/s$^2$), the braking toward the goal and the 4\,s settling check: 505, 210 and 120\,s at 2, 5 and 10\,m/s against 507, 211 and 119\,s predicted, for every airframe. Where the cap binds the time is set by the link instead. The E610P on 5\,m links needs 736\,s at any request, and the Shadow 680\,s. Faults add about 10\% on average (column ``all''), mostly from the slow-drone scenarios, in which the whole string waits at half speed. Take-off adds about 13\,s before this and landing about 20\,s after it.
+
+\begin{table}[t]
+\centering\caption{Barrier ablation, one seed per combination: constant-velocity barrier flying the requested speed (CV) against the RSS barrier with headway cap (RSS). Combinations are split by whether the requested speed is below or above $0.9\,v_{\text{hw}}$, i.e.\ whether the cap binds}\label{tab:barrier}
+\setlength{\tabcolsep}{2.6pt}\footnotesize
+\begin{tabular}{llccccccc}\toprule
+ & & & \multicolumn{3}{c}{CV} & \multicolumn{3}{c}{RSS + cap}\\
+Airframe & speed & runs & succ. & coll. & time & succ. & coll. & time\\
+ & & & (\%) & & (s) & (\%) & & (s)\\\midrule
+\rows{table_barrier.tex}\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure*}[t]\centering\includegraphics[width=.92\textwidth]{gap}
+\caption{Closest edge-to-edge gap in each run against the requested speed divided by the headway speed of the link, for the seed shared by both controllers. Left: the closing-speed constraint alone, flying the requested speed. Right: with its second form and the headway cap. Values below $-1.5$\,m are drawn at $-1.5$\,m.}\label{fig:gap}\end{figure*}
+
+\textbf{Why the cap is needed.} Table~\ref{tab:barrier} and Fig.~\ref{fig:gap} repeat one seed of the grid with the closing-speed constraint of the first study, which assumes the drone ahead keeps its speed, and without the cap. \CvColl{} of its \CvRuns{} runs collide, against none with the full method on the same seed. All occur in the stalled, slow, temporarily slow and landing scenarios, in which the drone ahead brakes at its autopilot's limit. \CvCollUns{} of the \CvColl{} fall in combinations whose requested speed exceeds the headway speed. The other \CvCollSafe{}, at 10\,m/s with 20\,m links, show the second weakness of the first form: it plans braking at $0.57\,a_{\max}$, gentler than the $a_{\text{lim}}$ at which a stalled drone ahead slows down. The closest approach is \CvMinGap\,m, an overlap of the envelopes. The cap's cost is time: where it binds, the string flies the link's headway speed instead of the request.
+
+\textbf{What the simulator taught us, again.} Four further defects were found and fixed while building this study, all before the final seeds were run. (1)~The string phase was broadcast one control tick ahead of its time stamp, so median consensus ran the string about 9\% fast; the first study's timings carry this bias. (2)~With no limit on how fast the velocity target may change, a ``slow'' fault braked at full tilt, harder than ArduCopter would allow; the emulator now shapes targets as ArduCopter does. (3)~A slow string never builds up two $\ell_0$ of lag, so a stalled drone at 2\,m/s was never accused. (4)~A pearl waiting for a re-joining drone to drop back past it was accused of stalling; it now is not. Inter-drone ranging was also brought into the constraint, after GNSS bias alone let 2\,m airframes on 5\,m links come within 1\,m.
+
 
 \section{Limitations}
-No part of this study ran on ArduPilot or on hardware. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.
+No part of this study ran on ArduPilot or on hardware. Several airframe parameters in Table~\ref{tab:frames} are estimates, the emulator has no motor or battery model, and a full spray tank or slung payload would add dynamics we do not model. Collision envelopes are spheres, which is conservative in the vertical. All drones fly at one altitude, so vertical separation is never used to pass. The first study's controller broadcast its string phase one tick ahead of its time stamp, so its strings flew about 9\% faster than commanded; this affects only its timings and is corrected in Sec.~\ref{sec:fleet}. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.
 
 \section{Conclusion}
-Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation it kept formation and reached the goal in \MainRate\% of nominal-noise runs. At twice that noise it succeeded in \NoiseTwo\% of fault runs, and at four times that noise in none. The next step is the same MAVLink interface driving ArduPilot software-in-the-loop, then flight.
+Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation it kept formation and reached the goal in \MainRate\% of nominal-noise runs. At twice that noise it succeeded in \NoiseTwo\% of fault runs, and at four times that noise in none. With limits taken from four real airframes it succeeded in \FleetRate\% of \FleetRuns{} runs at 2--10\,m/s and 5--20\,m links without a collision, provided the string does not ask for more than the headway speed of its links. That speed, not the airframe's top speed, is what limits large drones on short links. The next step is the same MAVLink interface driving ArduPilot software-in-the-loop, then flight.
 
 \section*{Acknowledgment}
 The simulator, the studies and drafts of the text were produced with the assistance of an AI coding assistant (Claude, Anthropic). The author directed the work and is responsible for its content.
