@@ -76,16 +76,21 @@ that is, reaction distance plus braking distance. If it does, the component of $
 
 \textbf{Ranging.} The navigation errors of two drones add, so at short links $h$ from GNSS can overstate the true gap by a metre or more. When a drone carries an inter-drone ranging radio, $h$ is replaced by $\min(h,\rho)$, where $\rho$ is the measured range. This only tightens the constraint.
 
-\textbf{Headway.} The constraint assumes that the drone ahead keeps its velocity. Suppose instead that it brakes at the autopilot's limit $a_L$ from cruise speed $v$, and that its follower notices after $t_r$ and brakes at $a_F$. The follower then closes by
+\textbf{A pearl ahead that brakes.} The constraint above assumes that the drone ahead keeps its velocity. A faulty drone may instead brake at its autopilot's limit $a_L$. If its follower notices after $t_r$ and brakes at $a_F$, the follower closes by
 \begin{equation}
-\Delta=v\,t_r+\frac{v^2}{2}\Big(\frac1{a_F}-\frac1{a_L}\Big),
+\Delta=v\,t_r+\frac{v^2}{2}\Big(\frac1{a_F}-\frac1{a_L}\Big)
+\label{eq:delta}
 \end{equation}
-which is $v\,t_r$ for equal limits. A column link of length $d$ absorbs this only if $d-d_{\text{safe}}\ge\Delta$, that is, if
+from a common speed $v$. Following the responsibility-sensitive safety model for road vehicles~\cite{rss}, the constraint is therefore also applied in a second form. Let $v_f=\vect v_i\cdot\hat{\vect e}$ be our own speed toward the drone ahead and $v_\ell=\max(0,\vect v_j\cdot\hat{\vect e})$ its speed away from us. Then $v_f$ may not exceed the $w$ that solves
 \begin{equation}
-v\le v_{\text{hw}}(d)=\frac{d-d_{\text{safe}}}{t_r}.
+w\,t_r+\frac{w^2}{2a_F}=h-d_{\text{safe}}+\frac{v_\ell^2}{2a_L}.
+\end{equation}
+In a homogeneous swarm $a_F=a_L$, and on a straight column at common speed this reduces to
+\begin{equation}
+v\le v_{\text{hw}}(d)=\frac{d-d_{\text{safe}}}{t_r},
 \label{eq:hw}
 \end{equation}
-The optional \emph{headway cap} adds $v_s^\star\le\max(v_{\text{stall}},v_{\text{hw}})$ to the speed governor of Sec.~\ref{sec:faults}. It is studied separately in Sec.~\ref{sec:fleet}.
+where $d$ is the link length. We call $v_{\text{hw}}$ the \emph{headway speed}. A string that asked for more would see its followers held back by the constraint and fall out of shape, so the speed governor also caps the string at $0.9\,v_{\text{hw}}$ (the \emph{headway cap}). The ranging rule, this second form and the cap were added for the study of Sec.~\ref{sec:fleet} and are used only there. The results of Sec.~\ref{sec:results} were obtained without them.
 
 \section{Handling Faults}
 \label{sec:faults}
@@ -193,11 +198,52 @@ Controller & runs & success & arrived & median & closest\\
 \label{sec:lessons}
 Five parts of the method exist because earlier versions failed. (1)~With repulsion alone, a pearl that nearly stopped was hit by its follower, because the drag toward $v_s$ outweighed the repulsion; this led to the constraint of Sec.~\ref{sec:barrier}. (2)~The constraint alone still failed when a third drone pushed the follower forward, which led to the give-way rule; in the same runs a healthy pearl held up by the stalled one was sometimes voted off, so only the furthest-behind pearl can now be accused of stalling. (3)~Drones that braked on losing their link made their followers brake and bunch to about 2\,m. Sinking before stopping removed this. (4)~With fixed eviction limits, healthy drones were voted off in nearly every run at $\eta=2$; accuracy-scaled limits and expiring accusations reduced this to 5 runs in 90, though it returns at higher noise (Fig.~\ref{fig:noise}). (5)~A full study on a first set of held-out seeds gave no success at all with ten drones, against 100\% with five on the same scenarios. The cause was not the string dynamics: during take-off each drone discovered its peers one packet at a time and drifted toward the slots of a smaller swarm. Slots are now fixed until launch. Because that study informed the fix, it was discarded. All development used seeds below 2000 and every result reported here uses seeds from 2000 up. The fault types and their parameters, however, were the same during tuning.
 
+
+\section{Four Airframes, Three Speeds, Three Link Lengths}
+\label{sec:fleet}
+The study above flies one generic quadrotor at 8\,m/s with 12\,m links. Here the same five-drone column flies the same 15 scenarios with four real airframes, cruise speeds of 2, 5 and 10\,m/s, and links of 5, 10 and 20\,m, all at a common altitude of 30\,m. That is \FleetCells{} combinations with \FleetSeeds{} seeds each, \FleetRuns{} runs in total. Every swarm is homogeneous. Endurance is ignored.
+
+\subsection{Airframe models}
+Table~\ref{tab:frames} lists the airframes. The \emph{EFT E610P} is a 10-litre agricultural hexacopter, flown here at 24\,kg with a full tank~\cite{eft}. The \emph{ZMR250} is a 250\,mm racing quadrotor with 5-inch propellers, here assumed to run ArduCopter~\cite{zmr}. The \emph{Tarot 650 Sport} is a 600\,mm folding quadrotor with 15-inch propellers~\cite{tarot}. The \emph{OMD Shadow} is a medium-lift tactical multirotor with a quoted top speed of 120\,km/h and a 15\,kg payload~\cite{omd}. Where makers publish no figure (top speed of the E610P, mass and size of the Shadow, attitude time constants of all four), we use engineering estimates, marked in the table. They should be replaced by flight-log values before these results are relied on.
+
+Each airframe sets five parameters of the vehicle emulator. The lean-angle limit $\phi_{\max}$ (ArduCopter \texttt{ANGLE\_MAX}~\cite{ardupilot}) gives the horizontal acceleration available, $a_\phi=g\tan\phi_{\max}$. The quadratic drag coefficient $k_D=a_\phi/v_{\text{top}}^2$ makes the top speed in still air equal to the airframe's. The tilt time constant $\tau_a$ grows with size. The thrust-to-weight ratio bounds climb acceleration. Finally, like ArduCopter's position controller, the emulator moves the velocity target toward each request no faster than an acceleration limit $a_{\text{lim}}$ and clips the feed-forward to it. No drone, faulty or not, can therefore brake harder than $a_{\text{lim}}$. The collision envelope is a sphere of radius $R=\tfrac12(\text{wheelbase}+\text{propeller diameter})$.
+
+\begin{table*}[t]
+\centering\caption{Airframes. $2R$: envelope diameter; $a_\phi=g\tan\phi_{\max}$; $a_{\max}$: controller acceleration limit; $t_r$: reaction time; $v_{\text{hw}}$: headway speed, Eq.~\eqref{eq:hw}, for links of 5, 10 and 20\,m}\label{tab:frames}
+\setlength{\tabcolsep}{4pt}\footnotesize
+\begin{tabular}{lccccccccccc}\toprule
+ & mass & $2R$ & $\phi_{\max}$ & $a_\phi$ & $a_{\max}$ & $\tau_a$ & $v_{\text{top}}$ & $t_r$ & \multicolumn{3}{c}{$v_{\text{hw}}$ (m/s)}\\
+Airframe & (kg) & (m) & ($^\circ$) & (m/s$^2$) & (m/s$^2$) & (s) & (m/s) & (s) & 5\,m & 10\,m & 20\,m\\\midrule
+\rows{table_airframes.tex}\bottomrule
+\end{tabular}
+\\[2pt]\parbox{\textwidth}{\scriptsize Estimated, not published: E610P top speed, lean limit and $\tau_a$; ZMR250 mass, top speed and $\tau_a$; Tarot 650 top speed and $\tau_a$; Shadow mass, size, lean limit and $\tau_a$. Wheelbases and masses of the E610P and Tarot 650 are taken from retailer listings, which disagree by a few per cent.}
+\end{table*}
+
+\subsection{Controller settings follow from the airframe}
+No gain was tuned per airframe. The original settings were rewritten as ratios of the airframe's limits and applied unchanged:
+$a_{\max}=\min(a_{\text{lim}},\,0.65\,a_\phi)$ for the formation forces;
+$a_b=0.57\,a_{\max}$ as the planned braking of the closing-speed constraint and $a_F=a_L=a_{\text{lim}}$ in its second form;
+$t_r=0.3\,\text{s}+\tau_a$, covering about 0.17\,s of radio delay and 10\,Hz control plus the tilt lag;
+$d_{\text{safe}}=2R+\min\!\big(5,\max(2,\,0.45(d-2R))\big)$\,m, so that at least 1\,m of clearance and about 1\,m for relative navigation error remain between envelopes;
+a repulsion radius of $\min(d_{\text{safe}}+1,\,0.95d)$;
+and $v_{\max}=\min\!\big(0.9\,v_{\text{top}},\,\max(1.5\,v,\,v+3)\big)$ for catching up.
+The velocity-loop gain is ArduCopter's default of 2, lowered to 1.5--1.6 for the two heavy airframes. Inter-drone ranging is on, as in the spoofing tests.
+
+The fault library was written for 8\,m/s. Each fault now starts at the same point of the route as before, lasts the same time, and a slow drone keeps the same fraction of the cruise speed actually flown. A pearl counts as stalled when it lags one $\ell_0$ behind its slot (two before) at under a quarter of that speed, because a slow string never builds up the larger lag.
+
+\subsection{Scoring}
+A run \emph{collides} if, at any instant while both are above 2\,m, the edge-to-edge gap between two envelopes, $\lVert\vect p_i-\vect p_j\rVert-2R$, is below 1\,m. It \emph{succeeds} if it does not collide and every surviving drone ends within $\min(6,\,0.75d)$\,m of its final slot. Flight time is measured from the moment the string starts to move until arrival; take-off adds 17\,s and landing about 20\,s.
+
+\FleetResults
+
 \section{Limitations}
 No part of this study ran on ArduPilot or on hardware. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.
 
 \section{Conclusion}
 Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation it kept formation and reached the goal in \MainRate\% of nominal-noise runs. At twice that noise it succeeded in \NoiseTwo\% of fault runs, and at four times that noise in none. The next step is the same MAVLink interface driving ArduPilot software-in-the-loop, then flight.
+
+\section*{Acknowledgment}
+The simulator, the studies and drafts of the text were produced with the assistance of an AI coding assistant (Claude, Anthropic). The author directed the work and is responsible for its content.
 
 \begin{thebibliography}{99}\footnotesize
 \bibitem{reynolds} C. W. Reynolds, ``Flocks, herds, and schools: A distributed behavioral model,'' \emph{Computer Graphics (SIGGRAPH)}, vol. 21, no. 4, pp. 25--34, 1987.
@@ -211,6 +257,12 @@ Treating a formation as a string that can slow down, shed pearls and re-tie give
 \bibitem{pasqualetti} F. Pasqualetti, A. Bicchi, and F. Bullo, ``Consensus computation in unreliable networks: A system theoretic approach,'' \emph{IEEE Trans. Autom. Control}, vol. 57, no. 1, pp. 90--104, 2012.
 \bibitem{khatib} O. Khatib, ``Real-time obstacle avoidance for manipulators and mobile robots,'' \emph{Int. J. Robot. Res.}, vol. 5, no. 1, pp. 90--98, 1986.
 \bibitem{ames} A. D. Ames, X. Xu, J. W. Grizzle, and P. Tabuada, ``Control barrier function based quadratic programs for safety critical systems,'' \emph{IEEE Trans. Autom. Control}, vol. 62, no. 8, pp. 3861--3876, 2017.
+\bibitem{rss} S. Shalev-Shwartz, S. Shammah, and A. Shashua, ``On a formal model of safe and scalable self-driving cars,'' arXiv:1708.06374, 2017.
+\bibitem{ardupilot} ArduPilot Dev Team, ``Complete parameter list: Copter,'' \url{https://ardupilot.org/copter/docs/parameters.html}, accessed Dec. 2026.
+\bibitem{eft} EFT E610P 10\,L agricultural hexacopter, product listing, \url{https://www.theengineerstore.in/collections/all/products/eft-e610p-10l-6-axis-agricultural-drone-frame}, accessed Dec. 2026.
+\bibitem{zmr} ZMR250 racing quadcopter frame and kit, product listing, \url{https://speedyfpv.com/products/zmr250-classic-carbon-fiber-racing-drone-frame-for-5-propellers}, accessed Dec. 2026.
+\bibitem{tarot} Tarot 650 Sport folding quadcopter frame, product listing, \url{https://www.robotshop.com/products/tarot-650-sport-folding-carbon-fiber-quadcopter-frame}, accessed Dec. 2026.
+\bibitem{omd} OMD Industries, ``Shadow,'' \url{https://www.omdsystems.com/shadow}, accessed Dec. 2026.
 \bibitem{koubaa} A. Koubaa \emph{et al.}, ``Micro Air Vehicle Link (MAVLink) in a nutshell: A survey,'' \emph{IEEE Access}, vol. 7, pp. 87658--87680, 2019.
 \end{thebibliography}
 \end{document}

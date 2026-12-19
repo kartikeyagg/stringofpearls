@@ -6,21 +6,23 @@ import json
 import numpy as np
 import matplotlib.pyplot as plt
 from report import FIG, INK, INK2, BLUE, ORANGE, SEQ, SHORT, wilson
-from pearls.airframes import AIRFRAMES, CLEARANCE, params_for, v_headway
+from pearls.airframes import AIRFRAMES, CLEARANCE, params_for, v_headway, v_fly
 
 P = os.path.join(ROOT, "paper")
 FR, SP, GP = list(AIRFRAMES), (2.0, 5.0, 10.0), (5.0, 10.0, 20.0)
 
 
 def load():
-    R = [json.loads(l) for l in open(os.path.join(ROOT, "results", "fleet.jsonl"))]
+    R = []
+    for name in ("fleet.jsonl", "fleet_cv.jsonl"):
+        R += [json.loads(l) for l in open(os.path.join(ROOT, "results", name))]
     bad = [r for r in R if "error" in r]
     assert not bad, bad[:2]
     return R
 
 
-def pick(R, hw=False, **kw):
-    return [r for r in R if r["headway"] == hw and all(r[k] == v for k, v in kw.items())]
+def pick(R, barrier="rss", **kw):
+    return [r for r in R if r["barrier"] == barrier and all(r[k] == v for k, v in kw.items())]
 
 
 def pct(v, k="success"):
@@ -43,9 +45,12 @@ def grid_figure(R):
         ax.pcolormesh(np.arange(4), np.arange(4), M, cmap=SEQ, vmin=0, vmax=100, edgecolor="white", linewidth=1.5)
         for i, v in enumerate(SP):
             for j, d in enumerate(GP):
-                unsafe = v > v_headway(k, d)
-                ax.text(j + .5, i + .5, f"{M[i, j]:.0f}" + ("*" if unsafe else ""), ha="center", va="center",
+                vf = v_fly(k, v, d)
+                ax.text(j + .5, i + .5, f"{M[i, j]:.0f}", ha="center", va="center",
                         fontsize=7.5, color="white" if M[i, j] > 60 else INK)
+                if vf < v - 1e-6:
+                    ax.text(j + .5, i + .2, f"{vf:.1f} m/s", ha="center", va="center", fontsize=5.2,
+                            color="white" if M[i, j] > 60 else INK2)
         ax.set_xticks(np.arange(3) + .5); ax.set_xticklabels([f"{d:g}" for d in GP])
         ax.set_yticks(np.arange(3) + .5); ax.set_yticklabels([f"{v:g}" for v in SP])
         ax.set_title(AIRFRAMES[k].name, fontsize=8, loc="left"); ax.tick_params(length=0); ax.grid(False)
@@ -75,16 +80,19 @@ def scenario_figure(R):
 
 
 def gap_figure(R):
-    fig, ax = plt.subplots(figsize=(3.5, 2.5))
-    for k, c, m in zip(FR, (BLUE, ORANGE, "#2a9d55", "#8a4fd0"), "osD^"):
-        v = pick(R, frame=k)
+    fig, axs = plt.subplots(1, 2, figsize=(7.1, 2.4), sharey=True)
+    for ax, bar, title in zip(axs, ("cv", "rss"), ("constant-velocity barrier, no cap", "RSS barrier and headway cap")):
+      seeds = {r["seed"] for r in pick(R, barrier="cv")}
+      for k, c, m in zip(FR, (BLUE, ORANGE, "#2a9d55", "#8a4fd0"), "osD^"):
+        v = [r for r in pick(R, barrier=bar, frame=k) if r["seed"] in seeds]
         x = [r["speed"] / v_headway(k, r["spacing"]) for r in v]
         ax.plot(x, [max(r["min_sep"], -1.5) for r in v], m, ms=2.4, color=c, alpha=.55, mew=0, label=AIRFRAMES[k].name)
-    ax.axhline(CLEARANCE, color=INK2, lw=.8); ax.axvline(1, color=INK2, lw=.8, ls=":")
-    ax.set_xscale("log"); ax.set_ylim(-1.6, 12)
-    ax.set_xlabel(r"$v_{\rm cruise}/v_{\rm hw}(d)$"); ax.set_ylabel("closest edge-to-edge gap (m)")
-    ax.text(1.05, 11, "headway limit", fontsize=6.5, color=INK2)
-    ax.legend(fontsize=6, frameon=False, loc="upper right", bbox_to_anchor=(1, .9))
+      ax.axhline(CLEARANCE, color=INK2, lw=.8); ax.axvline(1, color=INK2, lw=.8, ls=":")
+      ax.set_xscale("log"); ax.set_ylim(-1.6, 12); ax.set_title(title, fontsize=8, loc="left")
+      ax.set_xlabel(r"requested speed / $v_{\rm hw}(d)$")
+      ax.text(1.05, 11, "headway limit", fontsize=6.5, color=INK2); ax.text(0.13, 1.3, "1 m clearance", fontsize=6.5, color=INK2)
+    axs[0].set_ylabel("closest edge-to-edge gap (m)")
+    axs[1].legend(fontsize=6, frameon=False, loc="upper right", bbox_to_anchor=(1, .9))
     fig.tight_layout(); fig.savefig(f"{FIG}/gap.pdf"); fig.savefig(f"{FIG}/gap.png", dpi=170); plt.close(fig)
 
 
@@ -93,8 +101,8 @@ def tables(R):
     base = pick(R)
     k, n = sum(r["success"] for r in base), len(base); lo, hi = wilson(k, n)
     coll = [r for r in base if r["collision"]]
-    safe = [r for r in base if r["speed"] <= v_headway(r["frame"], r["spacing"])]
-    uns = [r for r in base if r["speed"] > v_headway(r["frame"], r["spacing"])]
+    safe = [r for r in base if r["speed"] <= 0.9 * v_headway(r["frame"], r["spacing"])]
+    uns = [r for r in base if r["speed"] > 0.9 * v_headway(r["frame"], r["spacing"])]
     mac.update(FleetRuns=n, FleetOK=k, FleetRate=f"{100 * k / n:.1f}", FleetLo=f"{100 * lo:.1f}", FleetHi=f"{100 * hi:.1f}",
                FleetSeeds=len({r["seed"] for r in base}), FleetCells=len({(r["scenario"], r["frame"], r["speed"], r["spacing"]) for r in base}),
                FleetColl=len(coll), FleetFalse=sum(r["false_cuts"] > 0 for r in base),
@@ -117,26 +125,29 @@ def tables(R):
             row = [np.mean([r["t_mission"] for r in nom]), np.std([r["t_mission"] for r in nom]),
                    np.mean([r["t_arrive"] for r in nom]), np.mean([r["t_mission"] for r in allv]),
                    np.max([r["t_mission"] for r in allv]), np.mean([r["t_mission"] for r in slow])]
-            per = " & ".join(f"{np.mean([r['t_mission'] for r in pick(R, scenario='nominal', speed=v, frame=kf)]):.0f}" for kf in FR)
-            f.write(f"{v:g} & {1000 / v:.0f} & {row[0]:.0f}\\,$\\pm$\\,{row[1]:.0f} & {per} & {row[2]:.0f} & {row[3]:.0f} & {row[4]:.0f} & {row[5]:.0f} \\\\\n")
+            for d in GP:
+                per = " & ".join(f"{np.mean([r['t_mission'] for r in pick(R, scenario='nominal', speed=v, frame=kf, spacing=d)]):.0f}" for kf in FR)
+                f.write(f"{v:g} & {d:g} & {1000 / v:.0f} & {per} \\\\\n")
+            if v != SP[-1]: f.write("\\midrule\n")
             mac["TimeNom" + ["Two", "Five", "Ten"][SP.index(v)]] = f"{row[0]:.0f}"
             mac["TimeAll" + ["Two", "Five", "Ten"][SP.index(v)]] = f"{row[2]:.0f}"
-    # headway cap, on the cells where it binds
-    hw = pick(R, hw=True)
-    with open(f"{P}/table_headway.tex", "w") as f:
+    # barrier ablation: same cells and seeds, constant-velocity barrier and no headway cap
+    cv = pick(R, barrier="cv")
+    keyf = lambda r: (r["frame"], r["scenario"], r["speed"], r["spacing"], r["seed"])
+    have = {keyf(r) for r in cv}
+    with open(f"{P}/table_barrier.tex", "w") as f:
         for kf in FR:
-            a = [r for r in hw if r["frame"] == kf]
-            if not a: continue
-            keys = {(r["scenario"], r["speed"], r["spacing"], r["seed"]) for r in a}
-            b = [r for r in base if r["frame"] == kf and (r["scenario"], r["speed"], r["spacing"], r["seed"]) in keys]
-            tb = np.mean([r["t_mission"] for r in b if r["arrived"]]); ta = np.mean([r["t_mission"] for r in a if r["arrived"]])
-            f.write(f"{AIRFRAMES[kf].name} & {len({(r['speed'], r['spacing']) for r in a})} & {len(a)} & {pct(b):.0f} & {pct(a):.0f} & "
-                    f"{sum(r['collision'] for r in b)} & {sum(r['collision'] for r in a)} & {tb:.0f} & {ta:.0f} \\\\\n")
-        if hw:
-            keys = {(r["frame"], r["scenario"], r["speed"], r["spacing"], r["seed"]) for r in hw}
-            b = [r for r in base if (r["frame"], r["scenario"], r["speed"], r["spacing"], r["seed"]) in keys]
-            mac.update(HwRuns=len(hw), HwRate=f"{pct(hw):.1f}", HwBase=f"{pct(b):.1f}", HwColl=sum(r["collision"] for r in hw),
-                       HwBaseColl=sum(r["collision"] for r in b))
+            for cap, label in ((False, "fly as asked"), (True, "capped")):
+                b = [r for r in base if keyf(r) in have and r["frame"] == kf and (r["speed"] > 0.9 * v_headway(kf, r["spacing"]) + 1e-9) == cap]
+                a = [r for r in cv if r["frame"] == kf and (r["speed"] > 0.9 * v_headway(kf, r["spacing"]) + 1e-9) == cap]
+                if not a: continue
+                f.write(f"{AIRFRAMES[kf].name if not cap else ''} & {label} & {len(a)} & {pct(a):.0f} & {sum(r['collision'] for r in a)} & "
+                        f"{np.mean([r['t_mission'] for r in a]):.0f} & {pct(b):.0f} & {sum(r['collision'] for r in b)} & {np.mean([r['t_mission'] for r in b]):.0f} \\\\\n")
+    b = [r for r in base if keyf(r) in have]
+    mac.update(CvRuns=len(cv), CvRate=f"{pct(cv):.1f}", CvColl=sum(r["collision"] for r in cv), CvBase=f"{pct(b):.1f}",
+               CvBaseColl=sum(r["collision"] for r in b),
+               CvCollSafe=sum(r["collision"] for r in cv if r["speed"] <= 0.9 * v_headway(r["frame"], r["spacing"])),
+               CvCollUns=sum(r["collision"] for r in cv if r["speed"] > 0.9 * v_headway(r["frame"], r["spacing"])))
     # success per frame x spacing x speed, as text table for the appendix
     with open(f"{P}/table_fleet.tex", "w") as f:
         for kf in FR:
@@ -144,7 +155,7 @@ def tables(R):
             for v in SP:
                 for d in GP:
                     c = pick(R, frame=kf, speed=v, spacing=d)
-                    cells.append(f"{pct(c):.0f}" + ("$^\\ast$" if v > v_headway(kf, d) else ""))
+                    cells.append(f"{pct(c):.0f}" + ("$^\\ast$" if v > v_fly(kf, v, d) + 1e-9 else ""))
             g = min(r["min_sep"] for r in pick(R, frame=kf))
             f.write(f"{AIRFRAMES[kf].name} & " + " & ".join(cells) + f" & {max(g, -9):.1f} \\\\\n")
     with open(f"{P}/numbers_fleet.tex", "w") as f:

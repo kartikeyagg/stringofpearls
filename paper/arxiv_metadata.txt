@@ -1,0 +1,23 @@
+arXiv submission metadata (paste into the submission form)
+==========================================================
+
+Title:
+String of Pearls: Self-Re-Tying Drone Formations that Tolerate Slow, Misbehaving and Lost Members
+
+Authors:
+Kartikey
+
+Primary category:   cs.RO (Robotics)
+Cross-lists:        cs.MA (Multiagent Systems), eess.SY (Systems and Control)
+License:            choose on the form (CC BY 4.0 is common)
+
+Comments:
+8 pages, 10 figures, 7 tables. Simulation study only (ArduCopter-like emulator, no SITL or flight tests). Code and data: <add repository URL if public>
+
+Abstract (plain text, under 1920 characters; see paper.tex for the typeset version):
+<filled in by hand from the final abstract; keep it free of LaTeX macros>
+
+Upload:
+paper/arxiv.tar.gz, built by paper/make_arxiv.sh. It holds paper.tex, the generated
+numbers/table .tex files and the PDF figures. It compiles with pdfLaTeX and the bibliography is
+inline, so no .bib or .bbl file is needed.

@@ -229,6 +229,12 @@ class Agent:
             # everyone slows behind (or is tied to) a stalled pearl: blame only the furthest behind
             if stalled and q.lag < max([self.me.lag] + [self.peers[i].lag for i in active if i != self.id]):
                 stalled = False
+            if stalled and self.par.rss:
+                # a pearl waiting for a re-joining one to drop back past it to the tail is not stalled
+                tan = self.path.slot(s)[1]
+                back = [(self.key, p)] + [(self.peers[i].pkt.key, self.peers[i].pkt.p) for i in active
+                                          if i != j and i != self.id]
+                stalled = not any(k > q.pkt.key and float((o - pj) @ tan) > -pr.d_member for k, o in back)
             q.t_stall = q.t_stall + dt if stalled and not excused else 0.0
             for cond, why in ((q.t_dev > pr.t_dev, "deviation"), (q.t_rng > pr.t_dev, "range"),
                               (q.t_stall > pr.t_stall, "stall")):
