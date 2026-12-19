@@ -66,6 +66,7 @@ class Params:
     rss: bool = False            # also assume the drone ahead may brake at a_lead at any time
     a_lead: float = 5.6
     a_follow: float = 5.0
+    stamp_fix: bool = False      # broadcast theta at its time stamp (the first study did not)
     use_range: bool = False      # tighten the constraint with inter-drone ranges
     links: bool = True
     adapt: bool = True
@@ -149,6 +150,7 @@ class Agent:
         self.last_t = None
         self.land = False
         self.launched = False                 # string has started to move
+        self._adv = 0.0                       # phase advance applied in the last tick
         self.sigma = 0.5                      # own horizontal accuracy (GPS_RAW_INT.h_acc), m
 
     def hear(self, pkt):
@@ -159,7 +161,9 @@ class Agent:
             q.pkt = pkt
 
     def packet(self, t, p, v):
-        return Packet(self.id, t, p, v, self.theta, self.vref, self.status, self.key,
+        # theta has already been advanced to t + dt this tick; peers extrapolate from t
+        th = self.theta - self._adv if self.par.stamp_fix else self.theta
+        return Packet(self.id, t, p, v, th, self.vref, self.status, self.key,
                       sum(1 << j for j in self.accused))
 
     # ---- membership --------------------------------------------------------
@@ -419,7 +423,9 @@ class Agent:
                 vr = float(np.median([k.vref for k in fresh.values()] + [self.vref]))
                 self.vref += pr.k_cons * dt * (vr - self.vref)
                 self.theta += max(-3, min(3, pr.k_cons * (th - self.theta))) * dt
+            th0 = self.theta
             self.theta = min(self.theta + self.vref * dt, self.path.length)
+            self._adv = self.theta - th0
 
         if self.status == TAKEOFF:            # the autopilot is climbing; do not wind up
             self.vsp = np.zeros(3)

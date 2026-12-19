@@ -104,6 +104,7 @@ def params_for(frame, v_cruise, spacing):
         r_other=d_member + 4.0,
         v_stall=0.25 * v_fly(frame, v_cruise, spacing),   # a quarter of the speed actually flown
         use_range=True,
+        stamp_fix=True,
         rss=True,
         a_lead=af.a_lim,                # same airframe ahead: brakes at most at the shaping limit
         a_follow=af.a_lim,
