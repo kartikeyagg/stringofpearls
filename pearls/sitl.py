@@ -37,16 +37,17 @@ from .agent import DONE, FLY, LEFT, Agent, Params, slots
 from .metrics import evaluate
 from .scenarios import SCENARIOS, apply
 from .sim import make_path
-from .vehicle import GUIDED, LAND, M_LAT, M_LON, Noise, codec, from_global, mav, to_global
+from .vehicle import GUIDED, LAND, M_LAT, M_LON, Fleet, Noise, codec, from_global, mav, to_global
 
 ROOT = File(__file__).resolve().parent.parent
 BINARY = os.environ.get("ARDUCOPTER", str(ROOT / "sitl/bin/arducopter"))
 DEFAULTS = os.environ.get("ARDUCOPTER_PARM", str(ROOT / "sitl/bin/copter.parm"))
 ALT0, TICK = 584.0, 0.1
-# "stock" leaves ArduCopter's limits alone. "matched" allows the horizontal and vertical limits
-# the emulator's generic quad has (Params.v_max, a_emerg, vz_max).
+# "stock" flies ArduCopter's default limits and SITL's default quad, whose drag needs its whole
+# 30 deg lean at about 11.5 m/s airspeed. "matched" uses the limits (Params.v_max, a_emerg, vz_max)
+# and the drag (Fleet.DRAG: 0.02 v^2 m/s^2) of the emulator's generic quad.
 LIMITS = {"stock": {}, "matched": dict(WP_SPD=12, WP_ACC=5, WP_SPD_UP=2.5, WP_SPD_DN=2.5, WP_ACC_Z=2.5)}
-
+MODELS = {"stock": None, "matched": dict(mdrag_coef=0, refAngle=45, refSpd=round(math.sqrt(9.81 / Fleet.DRAG), 2))}
 # "base": the generic controller of the main study. "guarded": the additions of the airframe study
 # (hard-braking barrier, ranging-tightened barrier, phase stamp) at the same 12 m / 8 m/s.
 CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=True, a_lead=5.0, a_follow=5.0,
@@ -56,15 +57,19 @@ CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=T
 class Autopilot:
     """One arducopter process and the MAVLink connection of its companion computer."""
 
-    def __init__(self, i, p0, workdir, params, speedup, base):
+    def __init__(self, i, p0, workdir, params, speedup, base, model=None):
         self.i, self.sys = i, i + 1
         self.dir = File(workdir) / f"drone{i}"
         self.dir.mkdir(parents=True)
         parm = self.dir / "pearl.parm"
         parm.write_text("".join(f"{k} {v}\n" for k, v in params.items()))
+        frame = "+"
+        if model:
+            (self.dir / "frame.json").write_text(json.dumps(model))
+            frame = "+:frame.json"      # ArduPilot opens files relative to its directory
         lat, lon = to_global(p0)
         self.proc = subprocess.Popen(
-            [BINARY, "--model", "+", "--wipe", "--speedup", str(speedup), "--instance", str(base + i),
+            [BINARY, "--model", frame, "--wipe", "--speedup", str(speedup), "--instance", str(base + i),
              "--sysid", str(self.sys), "--home", f"{lat * 1e-7:.7f},{lon * 1e-7:.7f},{ALT0},0",
              "--defaults", f"{DEFAULTS},{parm}"],
             cwd=self.dir, stdin=subprocess.DEVNULL, stdout=open(self.dir / "log.txt", "w"), stderr=subprocess.STDOUT)
@@ -137,12 +142,12 @@ class Autopilot:
 
 
 class Swarm:
-    def __init__(self, p0, workdir, params, speedup, base):
+    def __init__(self, p0, workdir, params, speedup, base, model=None):
         self.speedup, self.trim = speedup, [1.0] * len(p0)
         self.v = []
         try:
             for i, p in enumerate(p0):
-                self.v.append(Autopilot(i, p, workdir, params, speedup, base))
+                self.v.append(Autopilot(i, p, workdir, params, speedup, base, model))
             for a in self.v:
                 a.connect()
         except BaseException:
@@ -232,8 +237,8 @@ def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="base", length=1000
     p0 = [path.slot(a, l)[0] * (1, 1, 0) for a, l in slots(n, par.shape, par.spacing)]
     ap = {"LOG_BACKEND_TYPE": 1 if workdir else 0, "SIM_WIND_SPD": noise.wind_mean,
           "SIM_WIND_DIR": round(float(rng.uniform(0, 360)), 1), "SIM_WIND_TURB": noise.gust, **LIMITS[limits]}
-    tmp = workdir or tempfile.mkdtemp(prefix="pearls_sitl_")
-    swarm = Swarm(p0, tmp, ap, speedup, base)
+    tmp = os.path.abspath(workdir) if workdir else tempfile.mkdtemp(prefix="pearls_sitl_")
+    swarm = Swarm(p0, tmp, ap, speedup, base, MODELS[limits])
     ok = False
     try:
         swarm.launch(path.alt)
