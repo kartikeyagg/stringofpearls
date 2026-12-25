@@ -56,7 +56,11 @@ CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=T
                                            k_stall=1.0)}
 # "jerk_aware": guarded, but its commands can be followed at ArduPilot's jerk limit (PSC_NE_JERK, 5 m/s^3),
 # it brakes for the whole queue ahead and hardly backs up. Use this one on ArduPilot.
-CONTROLLERS["jerk_aware"] = dict(CONTROLLERS["guarded"], jerk=4.0, queue=True, v_back=2.5)
+CONTROLLERS["jerk_aware"] = dict(CONTROLLERS["guarded"], jerk=4.0, queue=True, v_back=2.5,
+                                 long_rejoin=True)
+# ablations that separate its two parts: flying no faster than a link can absorb, and the braking commands
+CONTROLLERS["guarded_slow"] = dict(CONTROLLERS["guarded"], v_cruise=5.6)       # the speed cap alone
+CONTROLLERS["shaped_fast"] = dict(CONTROLLERS["jerk_aware"], cap_jerk=False)   # the commands alone
 
 
 class Autopilot:
@@ -231,7 +235,7 @@ class Swarm:
             raise RuntimeError(f"take-off refused by {bad}")
 
 
-def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="jerk_aware", length=1000.0, t_max=420.0,
+def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="jerk_aware", length=1000.0, t_max=None,
         limits="matched", speedup=5.0, base=0, workdir=None, params=None):
     """Fly one mission; returns the same dictionary as pearls.sim.run, so evaluate() applies."""
     sc = SCENARIOS[scenario]
@@ -247,7 +251,7 @@ def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="jerk_aware", lengt
     ok = False
     try:
         swarm.launch(path.alt)
-        r = _fly(swarm, sc, par, path, n, rng, noise, t_max)
+        r = _fly(swarm, sc, par, path, n, rng, noise, t_max or 420.0 + 20 * max(0, n - 5))
         ok = True
     finally:
         swarm.close()
@@ -260,7 +264,7 @@ def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="jerk_aware", lengt
 
 def _fly(swarm, sc, par, path, n, rng, noise, t_max):
     agents = [Agent(i, n, path, par) for i in range(n)]
-    mesh = [codec(255, 191) for _ in range(n)]
+    mesh = codec(255, 191)          # every receiver decodes the same bytes, so decode them once
     radio, air, cnt = np.ones(n, bool), [[] for _ in range(n)], 0
     # stand-in with the fields scenarios.apply() writes; translated to ArduPilot below
     fx = SimpleNamespace(n=n, cap=np.full(n, np.inf), rogue=[None] * n, add_v=np.zeros((n, 3)),
@@ -286,9 +290,7 @@ def _fly(swarm, sc, par, path, n, rng, noise, t_max):
             while air[i] and air[i][0][0] <= t:
                 data = heapq.heappop(air[i])[2]
                 if radio[i]:
-                    for m in mesh[i].parse_buffer(data) or []:
-                        if m.get_type() == "DEBUG_FLOAT_ARRAY":
-                            a.hear(link.decode_packet(m))
+                    a.hear(data)
             rngs = {j: float(np.linalg.norm(true[i] - true[j]) + rng.normal() * noise.range_white)
                     for j in range(n) if j != i and radio[i] and radio[j]}
             a.sigma = ap.sigma
@@ -316,7 +318,7 @@ def _fly(swarm, sc, par, path, n, rng, noise, t_max):
                     ff[:] = 0
                 ap.send(link.setpoint(ap.tx, ap.sys, t, sp + fx.add_v[i], ff))
             if radio[i]:
-                data = link.encode_packet(ap.tx, a.packet(t, p, v))
+                data, = map(link.decode_packet, mesh.parse_buffer(link.encode_packet(ap.tx, a.packet(t, p, v))))
                 for j in range(n):
                     if j == i:
                         continue

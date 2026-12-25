@@ -68,6 +68,8 @@ class Params:
     a_follow: float = 5.0
     stamp_fix: bool = False      # broadcast theta at its time stamp (the first study did not)
     jerk: float = 0.0            # m/s^3 the autopilot can follow (ArduPilot PSC_NE_JERK); 0 = ignore
+    cap_jerk: bool = True        # count the build-up of braking in the headway cap (False: ablation)
+    long_rejoin: bool = False    # excuse a re-joining pearl for as long as this string needs (n > 5)
     queue: bool = False          # leave room for the pearls in between when braking for one further ahead
     v_back: float = math.inf     # m/s, fastest retreat along the route while a pearl is close behind
     use_range: bool = False      # tighten the constraint with inter-drone ranges
@@ -211,6 +213,8 @@ class Agent:
     def _monitor(self, t, dt, p, ranges, active, obstacles):
         pr = self.par
         dev_max, range_max = self._limits(active)
+        # a re-joining pearl drops back to the tail at the re-tie speed: the longer the string, the later
+        grace = max(25.0, (self.n0 - 1) * pr.spacing / pr.retie) if pr.long_rejoin else 25.0
         for j in active:
             if j == self.id:
                 continue
@@ -227,7 +231,7 @@ class Agent:
             q.dev += (dev - q.dev) * min(1, dt / 1.0)
             # a pearl dodging a known obstacle, or climbing back after re-joining, is excused
             excused = any(np.hypot(*(pj - o)[:2]) < pr.r_other + 6 for o, _ in obstacles) \
-                or t - q.pkt.key < 25 * (q.pkt.key > 0)
+                or t - q.pkt.key < grace * (q.pkt.key > 0)
             q.t_dev = q.t_dev + dt if q.dev > dev_max and not excused else 0.0
             if j in ranges:
                 res = abs(ranges[j] - float(np.linalg.norm(pj - p)))
@@ -451,7 +455,7 @@ class Agent:
                 tgt = min(tgt, max(0.0, worst_speed - pr.k_lag * (worst - pr.lag0)))
             tgt = min(tgt, math.sqrt(2 * 0.8 * max(0.0, self.path.length - self.theta)))
             if pr.rss and pr.shape == "column":   # headway cap: ask only for a speed every link can absorb
-                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / self._t_react(pr.a_follow)))
+                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / (self._t_react(pr.a_follow) if pr.cap_jerk else pr.t_react)))
             self.vref += max(-pr.a_dec * dt, min(pr.a_acc * dt, tgt - self.vref))
             if fresh and not pr.leader_follower:
                 th = float(np.median([k.theta + k.vref * (t - k.t) for k in fresh.values()] + [self.theta]))
