@@ -54,6 +54,9 @@ MODELS["matched_jerk20"] = MODELS["matched"]
 # (hard-braking barrier, ranging-tightened barrier, phase stamp) at the same 12 m / 8 m/s.
 CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=True, a_lead=5.0, a_follow=5.0,
                                            k_stall=1.0)}
+# "jerk_aware": guarded, but its commands can be followed at ArduPilot's jerk limit (PSC_NE_JERK, 5 m/s^3),
+# it brakes for the whole queue ahead and hardly backs up. Use this one on ArduPilot.
+CONTROLLERS["jerk_aware"] = dict(CONTROLLERS["guarded"], jerk=4.0, queue=True, v_back=1.0)
 
 
 class Autopilot:
@@ -228,7 +231,7 @@ class Swarm:
             raise RuntimeError(f"take-off refused by {bad}")
 
 
-def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="base", length=1000.0, t_max=420.0,
+def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="jerk_aware", length=1000.0, t_max=420.0,
         limits="matched", speedup=5.0, base=0, workdir=None, params=None):
     """Fly one mission; returns the same dictionary as pearls.sim.run, so evaluate() applies."""
     sc = SCENARIOS[scenario]
@@ -347,7 +350,7 @@ def main():
     ap.add_argument("--seeds", type=int, default=1, help="number of seeds")
     ap.add_argument("--length", type=float, default=1000.0)
     ap.add_argument("--limits", default="matched", choices=LIMITS)
-    ap.add_argument("--controller", default="base", choices=CONTROLLERS)
+    ap.add_argument("--controller", default="jerk_aware", choices=CONTROLLERS)
     ap.add_argument("--speedup", type=float, default=5.0)
     ap.add_argument("--base", type=int, default=0, help="first SITL instance number (ports 5760 + 10 * base)")
     ap.add_argument("--out", help="append one JSON line per mission; missions already there are skipped")
