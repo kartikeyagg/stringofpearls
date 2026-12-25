@@ -3,6 +3,7 @@
 \usepackage{amsmath,amssymb,graphicx,booktabs,algorithm,algpseudocode,url,cite}
 \input{numbers}
 \input{numbers_fleet}
+\input{numbers_sitl}
 \graphicspath{{figures/}}
 \newcommand{\vect}[1]{\mathbf{#1}}
 \makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
@@ -12,7 +13,7 @@
 \maketitle
 
 \begin{abstract}
-We present a decentralised formation controller in which drones are pearls threaded on a virtual string that slides along a route. Link tension, an anchor to the string and drag against its motion give each pearl its velocity and acceleration commands. When a pearl slows, the whole string slows to the speed that pearl can hold. When a pearl misbehaves, its peers vote it off. When a pearl lands or falls silent, it sinks clear and the string re-ties, closing the gap. We derive a stability condition on the linearised string that does not depend on the number of drones. The controller is tested on a 1\,km mission with five drones in a lockstep simulator in which all commands, telemetry and peer traffic are MAVLink~2 bytes, with wind, navigation error, ranging noise, packet loss and delay. Over \MainRuns{} runs at nominal noise, covering 15 scenarios with \Seeds{} seeds each, all \MainOK{} end with every surviving drone in place at the goal and no pair closer than 2\,m. We then model four real airframes, from a 0.55\,kg racing quadrotor to a 35\,kg lifter, with their own lean, acceleration, response and size limits. Each is flown at 2, 5 and 10\,m/s with 5, 10 and 20\,m links. A follower must be able to stop behind a pearl that brakes at full rate, which bounds the safe speed of a link (the headway speed). Capping the string at that speed, \FleetOK{} of \FleetRuns{} runs succeed and none brings two airframes within 1\,m. The vehicles are a multirotor emulator that implements a subset of ArduCopter's GUIDED-mode interface, not ArduPilot itself; validation on ArduPilot and on hardware remains to be done.
+We present a decentralised formation controller in which drones are pearls threaded on a virtual string that slides along a route. When a pearl slows, the whole string slows to the speed it can hold. When a pearl misbehaves, its peers vote it off. When a pearl lands or falls silent, the string re-ties and closes the gap. We derive a stability condition that does not depend on the number of drones. On our own multirotor emulator, with all traffic as MAVLink~2 bytes and with wind, navigation error, ranging noise, packet loss and delay, five drones fly a 1\,km mission in 15 scenarios. Of \MainRuns{} runs at nominal noise, all \MainOK{} end with every surviving drone in place and no pair closer than 2\,m. We then model four real airframes from 0.55 to 35\,kg at 2--10\,m/s with 5--20\,m links. A follower must be able to stop behind a pearl that brakes at full rate, which bounds the safe speed of a link. With the string capped at that speed, \FleetOK{} of \FleetRuns{} runs succeed and none brings two airframes within 1\,m. Finally, we fly \SitlRuns{} missions on real ArduCopter code in ArduPilot's software-in-the-loop simulator. There the same controllers let drones come within 2\,m when one ahead stops or lands, because the autopilot limits jerk and the emulator does not. A revision that plans with this limit has no such event in \SitlRevRuns{} missions with five drones and \SitlRevBigRuns{} with 15; \SitlRevOK{} and \SitlRevBigOK{} succeed, and most misses are a weaving drone that is not voted off. No hardware was flown.
 \end{abstract}
 
 \section{Introduction}
@@ -26,7 +27,8 @@ The contributions are:
 \item a speed governor, majority-vote eviction and re-tying rule covering slow, misbehaving, lost and returning drones (Sec.~\ref{sec:faults});
 \item a closing-speed constraint with a give-way rule, and a ``sink first, then stop'' departure, both introduced after simulation exposed near-collisions (Secs.~\ref{sec:barrier} and~\ref{sec:lessons});
 \item a seeded evaluation of \TotalRuns{} missions with noise sweep, ablations and two baselines (Sec.~\ref{sec:results});
-\item a closed-form headway speed for a link of given length, and a study of four real airframes at three speeds and three link lengths (\FleetRuns{} missions) with limits taken from each airframe (Sec.~\ref{sec:fleet}).
+\item a closed-form headway speed for a link of given length, and a study of four real airframes at three speeds and three link lengths (\FleetRuns{} missions) with limits taken from each airframe (Sec.~\ref{sec:fleet});
+\item the same missions on real ArduCopter flight code in ArduPilot's simulator, with up to 15 drones, which exposed near-collisions that our emulator had hidden, and a revision that plans with the autopilot's jerk limit (Sec.~\ref{sec:sitl}).
 \end{itemize}
 
 \section{Related Work}
@@ -131,7 +133,7 @@ A peer is cut once a strict majority of the \emph{other} active pearls accuse it
 \end{algorithm}
 
 \section{Simulation}
-\textbf{Vehicles.} In this section each drone is a generic thrust-vector quadrotor model integrated at 50\,Hz, with 0.2\,s tilt lag, tilt-limited acceleration, quadratic drag and a PI velocity loop. It accepts the MAVLink messages an ArduCopter companion computer would send (mode change, arm, take-off, land, and local velocity and acceleration targets) and returns heartbeat and global position. \emph{It is an emulator written for this study, not ArduPilot}: it has no EKF, attitude dynamics beyond the lag, motor model, or ArduPilot failsafes.
+\textbf{Vehicles.} In this section each drone is a generic thrust-vector quadrotor model integrated at 50\,Hz, with 0.2\,s tilt lag, tilt-limited acceleration, quadratic drag and a PI velocity loop. It accepts the MAVLink messages an ArduCopter companion computer would send (mode change, arm, take-off, land, and local velocity and acceleration targets) and returns heartbeat and global position. \emph{It is an emulator written for this study, not ArduPilot}: it has no EKF, attitude dynamics beyond the lag, motor model, jerk limit, or ArduPilot failsafes. Sec.~\ref{sec:sitl} replaces it with ArduPilot.
 
 \textbf{Information.} Controllers receive only decoded MAVLink bytes and ranges. Ground truth is used for physics and scoring alone.
 
@@ -193,7 +195,7 @@ Controller & runs & success & arrived & median & closest\\
 \begin{figure}[t]\centering\includegraphics[width=\columnwidth]{ablation}
 \caption{Success rate (\%) by scenario for each controller, 10 runs per cell, $\eta=1$.}\label{fig:abl}\end{figure}
 
-\textbf{Size and shape.} Seven and ten drones, and the line and vee shapes, succeed in all \MaxSizeRuns{} runs each (Table~\ref{tab:size}), with no loss of accuracy as the string grows. This agrees with the stability condition, which does not involve $n$. Larger swarms were not tried.
+\textbf{Size and shape.} Seven and ten drones, and the line and vee shapes, succeed in all \MaxSizeRuns{} runs each (Table~\ref{tab:size}), with no loss of accuracy as the string grows. This agrees with the stability condition, which does not involve $n$. Strings of 15 are flown in Sec.~\ref{sec:sitl}.
 
 \subsection{What the simulator taught us}
 \label{sec:lessons}
@@ -277,11 +279,80 @@ Airframe & speed & runs & succ. & coll. & time & succ. & coll. & time\\
 \textbf{What the simulator taught us, again.} Four further defects were found and fixed while building this study, all before the final seeds were run. (1)~The string phase was broadcast one control tick ahead of its time stamp, so median consensus ran the string about 9\% fast; the first study's timings carry this bias. (2)~With no limit on how fast the velocity target may change, a ``slow'' fault braked at full tilt, harder than ArduCopter would allow; the emulator now shapes targets as ArduCopter does. (3)~A slow string never builds up two $\ell_0$ of lag, so a stalled drone at 2\,m/s was never accused. (4)~A pearl waiting for a re-joining drone to drop back past it was accused of stalling; it now is not. Inter-drone ranging was also brought into the constraint, after GNSS bias alone let 2\,m airframes on 5\,m links come within 1\,m.
 
 
+\section{ArduPilot in the Loop}
+\label{sec:sitl}
+Both studies above use our own vehicle emulator. Here the emulator is replaced by the real autopilot: each drone is one instance of ArduCopter 4.7.3 running in ArduPilot's software-in-the-loop simulator (SITL)~\cite{sitl}, with its own estimator, attitude and position controllers, motor mixing and wind model. The formation software is the same Python code and speaks to each instance over TCP in MAVLink~2: it changes mode, arms, takes off, streams velocity and acceleration set-points in GUIDED mode, and lands. The \SitlRuns{} missions reported in this section repeat the 1\,km route, 12\,m links, scoring and noise level $\eta=1$ of Sec.~\ref{sec:results}.
+
+\subsection{Set-up}
+\textbf{What is still ours.} The GNSS bias and velocity noise, the radio (loss, delay, jitter) and the inter-drone ranges are added outside SITL as before, and faults are commanded through GUIDED mode or, for a motor failure, scripted as a descent. SITL's vehicles do not touch or disturb each other. This is still simulation: it tests the real flight code, not real airframes.
+
+\textbf{Vehicles.} In the \emph{matched} set, SITL's quadrotor is given the emulator's drag and its speed and acceleration limits, so that the autopilot is the main difference. In the \emph{stock} set it is SITL's default quadrotor, which has more drag and needs about $30^\circ$ of lean, its limit, at 8\,m/s into the 3\,m/s wind.
+
+\textbf{Time.} SITL runs 5--6 times faster than real time. The instances and the formation software are separate processes, so on a busy computer their clocks can drift apart, or the software can fall behind the autopilots. Autopilots that run ahead are slowed, and both errors are recorded: in every mission reported here the 99th percentile of each is at most \SitlTiming\,s. An earlier campaign that did not track the second error was discarded, because it changed the baselines' results.
+
+\textbf{Controllers.} The \emph{original} controller is that of Sec.~\ref{sec:results}. The \emph{guarded} one adds the ranging rule, the second form of the constraint and the headway cap of Sec.~\ref{sec:barrier}, as in Sec.~\ref{sec:fleet}. The \emph{revised} one is described below. On the emulator, over the same scenarios, they succeed in \EmuBaseOK{}/\EmuBaseRuns{}, \EmuGuardOK{}/\EmuGuardRuns{} and \EmuRevOK{}/\EmuRevRuns{} runs.
+
+\subsection{What the emulator had hidden}
+\begin{table*}[t]
+\centering\caption{ArduPilot SITL, 1\,km, $\eta=1$: missions succeeded/flown, and closest approach of any two airborne drones over those missions (m)}\label{tab:sitl}
+\setlength{\tabcolsep}{4.2pt}\footnotesize
+\begin{tabular}{lcccccccccccc}\toprule
+ & \multicolumn{6}{c}{$N=5$, matched} & \multicolumn{4}{c}{$N=5$, stock} & \multicolumn{2}{c}{$N=15$, matched}\\
+ & \multicolumn{2}{c}{original} & \multicolumn{2}{c}{guarded} & \multicolumn{2}{c}{revised} & \multicolumn{2}{c}{original} & \multicolumn{2}{c}{revised} & \multicolumn{2}{c}{revised}\\
+Scenario & succ. & closest & succ. & closest & succ. & closest & succ. & closest & succ. & closest & succ. & closest\\\midrule
+\rows{table_sitl.tex}\bottomrule
+\end{tabular}
+\end{table*}
+\begin{figure*}[t]\centering\includegraphics[width=\textwidth]{sitl}
+\caption{Closest approach between any two airborne drones on ArduPilot SITL, matched vehicle, one marker per mission. Below the line a mission counts as a collision.}\label{fig:sitl}\end{figure*}
+
+Table~\ref{tab:sitl} and Fig.~\ref{fig:sitl} show that neither earlier controller carries over unchanged. The original succeeds in \SitlBaseOK{} of \SitlBaseRuns{} missions with the matched vehicle and comes within 2\,m in \SitlBaseColl; the guarded one in \SitlGuardOK{} of \SitlGuardRuns, with \SitlGuardColl{} near-collisions, down to \SitlGuardMin\,m. The formation itself flies well: with no fault the RMS error is \SitlBaseRMS\,m. All but one of the near-collisions arise when a pearl stops, or slows to land, and the one behind has to brake; the other follows a false vote.
+
+ArduCopter limits not only acceleration but also its rate of change, the jerk, to $j=5$\,m/s$^3$ by default (\texttt{PSC\_NE\_JERK}~\cite{ardupilot}). Our emulator does not. Asked to brake at 5\,m/s$^2$, the autopilot therefore needs a second to reach that braking and another to leave it. The follower brakes late, then overshoots: it keeps slowing after the gap is safe, reverses, and backs into the pearl behind it. As a check, we raised the limit to 20\,m/s$^3$ and flew the guarded controller again in the landing, stalled and cascade scenarios. \JerkOK{} of \JerkRuns{} missions succeed, against \JerkBefore{} of the same \JerkRuns{} at the default (Table~\ref{tab:sitlabl}).
+
+\subsection{A controller for a jerk-limited autopilot}
+Rather than change the autopilot, the revised controller plans with its limit. With $j_c=4$\,m/s$^3$, a little below ArduCopter's:
+\begin{itemize}
+\item the commanded acceleration changes no faster than $j_c$;
+\item reaching a braking $a$ takes $a/j_c$, so every reaction time $t_r$ in Sec.~\ref{sec:barrier} becomes
+\begin{equation}
+t_r'(a)=t_r+\frac{a}{2j_c},
+\end{equation}
+in both forms of the constraint and in the headway cap;
+\item the constraint acts on the speed that will remain once the present acceleration $a$ has been wound down, $v+a|a|/(2j_c)$, so that braking is released in time;
+\item a drone braking for one further ahead leaves room for the $m$ pearls in between, using $d_{\text{safe}}(1+m)$, and
+\item a pearl with another close behind retreats at no more than 2.5\,m/s.
+\end{itemize}
+With the 12\,m links used here the longer reaction time lowers the headway cap from the requested 8\,m/s to 5.6\,m/s. A nominal mission takes \SitlRevTime\,s, take-off and landing excluded, against \SitlBaseTime\,s.
+
+\begin{table}[t]
+\centering\caption{What removes the near-collisions: landing, stalled and cascade scenarios, 4 seeds each, matched vehicle, $N=5$}\label{tab:sitlabl}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{lccccc}\toprule
+ & success & $<2$\,m & closest & median & time\\
+Controller & & & (m) & closest (m) & (s)\\\midrule
+\rows{table_sitl_ablation.tex}\bottomrule
+\end{tabular}
+\\[2pt]\parbox{\columnwidth}{\scriptsize ``$<2$\,m'': missions in which two airborne drones came within 2\,m. Time: mean from the start of the route to arrival.}
+\end{table}
+
+\subsection{Results}
+\textbf{Five drones.} The revised controller succeeds in \SitlRevOK{} of \SitlRevRuns{} missions with the matched vehicle (95\% interval \SitlRevLo--\SitlRevHi\%) and \SitlRevStockOK{} of \SitlRevStockRuns{} with the stock one. No two drones come within 2\,m in any of them; the closest approach is \SitlRevStockMin\,m. Seeds 4--7 of the matched set were not used in its design: \SitlHeldOK{} of \SitlHeldRuns{} succeed, and the misses are all in the erratic scenario discussed below.
+
+\textbf{Fifteen drones.} With 15 autopilots, a string 168\,m long, it succeeds in \SitlRevBigOK{} of \SitlRevBigRuns{} missions (15 scenarios, \SitlBigSeeds{} seeds each), again with no near-collision. The nominal RMS error is \SitlRevBigRMS\,m, against \SitlRevRMS\,m for five drones, in line with a stability condition that does not depend on the number of drones. The closest approach, \SitlRevBigMin\,m, occurs when a pearl returns from a radio outage and drops back past the string to its tail. That manoeuvre takes longer in a longer string: with the fixed 25\,s of grace that suffices for five drones, the returning pearl was voted off as stalled. The grace period therefore grows with the length of the string; this was found and fixed on seed~0 of this set.
+
+\textbf{Which change matters.} Table~\ref{tab:sitlabl} separates the two parts of the revision. The lower speed cap alone leaves near-collisions in half of the missions. The reshaped commands alone, at the guarded controller's speed, remove them all. The commands do the work; in these scenarios the lower cap adds time and no measurable safety. We keep it because it follows from the braking bound, but \SitlRevTime\,s for a nominal mission against \SitlGuardTime\,s is a high price, and a less cautious cap deserves study.
+
+\textbf{What still fails.} (1)~\emph{Erratic weaving} fails in all three 15-drone missions and all but one of the 5-drone ones, whichever controller flies. On ArduPilot the faulty drone weaves about $\pm7.5$\,m, but its smoothed deviation does not stay above the 6\,m limit for long enough, so its peers never vote it off. The string reaches the goal with the weaving drone still in it, and the mission is scored as failed because that drone should have been removed. No other drone was endangered, but the detector, tuned on the emulator, misses this fault. (2)~\emph{False votes.} In one seed of the slow-then-recovers scenario a healthy drone is voted off for its ranges under all three controllers; its GNSS bias there is about 2\,m, against a standard deviation of 0.5\,m per axis. (3)~\emph{Little thrust margin.} The original controller on the stock quadrotor, which flies close to its lean limit, also loses healthy drones to votes on the curved and spoofed missions. The revised controller, which flies slower, does not.
+
+On our emulator the three controllers succeed in every run of the same scenarios, including \EmuRevBigOK{} of \EmuRevBigRuns{} with 15 drones. The emulator was good enough to develop the formation logic, and not good enough to show that braking is safe.
+
+
 \section{Limitations}
-No part of this study ran on ArduPilot or on hardware. Several airframe parameters in Table~\ref{tab:frames} are estimates, the emulator has no motor or battery model, and a full spray tank or slung payload would add dynamics we do not model. Collision envelopes are spheres, which is conservative in the vertical. All drones fly at one altitude, so vertical separation is never used to pass. The first study's controller broadcast its string phase one tick ahead of its time stamp, so its strings flew about 9\% faster than commanded; this affects only its timings and is corrected in Sec.~\ref{sec:fleet}. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.
+No part of this study ran on hardware. The first two studies ran on our emulator, and Sec.~\ref{sec:sitl} shows that an emulator can hide a failure that the real autopilot has; the airframe study has not been repeated on ArduPilot and should be read with that in mind. The ArduPilot study uses one simulated quadrotor and few seeds, its navigation errors and radio are modelled, and the revised controller was tuned on seeds 0--3 of the same scenarios. Several airframe parameters in Table~\ref{tab:frames} are estimates, the emulator has no motor or battery model, and a full spray tank or slung payload would add dynamics we do not model. Collision envelopes are spheres, which is conservative in the vertical. All drones fly at one altitude, so vertical separation is never used to pass. The first study's controller broadcast its string phase one tick ahead of its time stamp, so its strings flew about 9\% faster than commanded; this affects only its timings and is corrected in Sec.~\ref{sec:fleet}. Faults are scripted, one parameter value each. Accusations rest on honest majorities: colluding drones, or fewer than three active pearls, defeat the vote. Evicted drones are assumed to obey the landing order or fly away; a hostile drone that chases the swarm is not modelled. Spoofing detection needs inter-drone ranging, such as ultra-wideband radios. A slow drone can hold the swarm to just above 2\,m/s without being evicted, which may not suit short batteries. Clocks are assumed synchronised, for instance by GNSS, and every drone is assumed to be in radio range of every other.
 
 \section{Conclusion}
-Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation it kept formation and reached the goal in \MainRate\% of nominal-noise runs. At twice that noise it succeeded in \NoiseTwo\% of fault runs, and at four times that noise in none. With limits taken from four real airframes it succeeded in \FleetRate\% of \FleetRuns{} runs at 2--10\,m/s and 5--20\,m links without a collision, provided the string does not ask for more than the headway speed of its links. That speed, not the airframe's top speed, is what limits large drones on short links. The next step is the same MAVLink interface driving ArduPilot software-in-the-loop, then flight.
+Treating a formation as a string that can slow down, shed pearls and re-tie gives one mechanism for slow, misbehaving, lost and returning drones. In simulation it kept formation and reached the goal in \MainRate\% of nominal-noise runs. At twice that noise it succeeded in \NoiseTwo\% of fault runs, and at four times that noise in none. With limits taken from four real airframes it succeeded in \FleetRate\% of \FleetRuns{} runs at 2--10\,m/s and 5--20\,m links without a collision, provided the string does not ask for more than the headway speed of its links. That speed, not the airframe's top speed, is what limits large drones on short links. On real ArduCopter code in simulation, the controllers that had passed on our emulator let drones come within 2\,m when one ahead stopped or landed, because the autopilot limits jerk. Planning with that limit removed every near-collision, in \SitlRevRuns{} missions with five drones and \SitlRevBigRuns{} with 15, and \SitlRevOK{} and \SitlRevBigOK{} of them succeeded. A weaving drone still escapes the vote there. The next step is flight.
 
 \section*{Acknowledgment}
 The simulator, the studies and drafts of the text were produced with the assistance of an AI coding assistant (Claude, Anthropic). The author directed the work and is responsible for its content.
@@ -300,6 +371,7 @@ The simulator, the studies and drafts of the text were produced with the assista
 \bibitem{ames} A. D. Ames, X. Xu, J. W. Grizzle, and P. Tabuada, ``Control barrier function based quadratic programs for safety critical systems,'' \emph{IEEE Trans. Autom. Control}, vol. 62, no. 8, pp. 3861--3876, 2017.
 \bibitem{rss} S. Shalev-Shwartz, S. Shammah, and A. Shashua, ``On a formal model of safe and scalable self-driving cars,'' arXiv:1708.06374, 2017.
 \bibitem{ardupilot} ArduPilot Dev Team, ``Complete parameter list: Copter,'' \url{https://ardupilot.org/copter/docs/parameters.html}, accessed Dec. 2026.
+\bibitem{sitl} ArduPilot Dev Team, ``SITL simulator (software in the loop),'' \url{https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html}, accessed Dec. 2026.
 \bibitem{eft} EFT E610P 10\,L agricultural hexacopter, product listing, \url{https://www.theengineerstore.in/collections/all/products/eft-e610p-10l-6-axis-agricultural-drone-frame}, accessed Dec. 2026.
 \bibitem{zmr} ZMR250 racing quadcopter frame and kit, product listing, \url{https://speedyfpv.com/products/zmr250-classic-carbon-fiber-racing-drone-frame-for-5-propellers}, accessed Dec. 2026.
 \bibitem{tarot} Tarot 650 Sport folding quadcopter frame, product listing, \url{https://www.robotshop.com/products/tarot-650-sport-folding-carbon-fiber-quadcopter-frame}, accessed Dec. 2026.

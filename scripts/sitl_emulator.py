@@ -22,6 +22,10 @@ def one(job):
 if __name__ == "__main__":
     jobs = [(s, c, d, 5) for s in SCENARIOS for c in ("base", "guarded", "jerk_aware") for d in range(8)]
     jobs = [(s, "jerk_aware", d, 15) for s in SCENARIOS for d in range(3)] + jobs
-    with Pool() as p, open(os.path.join(ROOT, "results", "sitl_emulator.jsonl"), "w") as f:
+    out = os.path.join(ROOT, "results", "sitl_emulator.jsonl")  # finished runs are kept; delete the file to start over
+    done = {(r["scenario"], r["controller"], r["seed"], r["n"]) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
+    jobs = [j for j in jobs if j not in done]
+    with Pool() as p, open(out, "a") as f:
         for line in p.imap_unordered(one, jobs):
             f.write(line + "\n")
+            f.flush()
