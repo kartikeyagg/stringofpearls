@@ -184,16 +184,19 @@ class Swarm:
                 raise RuntimeError(f"timeout waiting for {what}; " + "; ".join(txt))
             time.sleep(0.001)
 
-    def pace(self):
-        """Slow down vehicles that run ahead of the slowest; returns the spread of clocks (s)."""
+    def pace(self, t=math.inf):
+        """Slow down vehicles that run ahead of the slowest, or of the controllers' clock t.
+
+        Returns the spread of the clocks and how far the slowest is ahead of t (s).
+        """
         c = self.clocks()
         lo = min(c)
         for k, a in enumerate(self.v):
-            want = round(1.0 - min(0.5, max(0.0, c[k] - lo - 0.03) * 2), 2)
+            want = round(1.0 - min(0.5, max(0.0, c[k] - lo - 0.03, c[k] - t - 0.1) * 2), 2)
             if abs(want - self.trim[k]) >= 0.04:
                 self.trim[k] = want
                 a.param("SIM_SPEEDUP", self.speedup * want)
-        return max(c) - lo
+        return max(c) - lo, lo - t
 
     def launch(self, alt):
         """Arm (all ArduPilot pre-arm checks on) and take off together. That instant is t = 0."""
@@ -237,7 +240,10 @@ class Swarm:
 
 def run(scenario="nominal", n=5, eta=1.0, seed=0, controller="jerk_aware", length=1000.0, t_max=None,
         limits="matched", speedup=5.0, base=0, workdir=None, params=None):
-    """Fly one mission; returns the same dictionary as pearls.sim.run, so evaluate() applies."""
+    """Fly one mission; returns the same dictionary as pearls.sim.run, so evaluate() applies.
+
+    `params` are laid over the settings of `controller`; pass controller="base" to start from none.
+    """
     sc = SCENARIOS[scenario]
     par = Params(**{"shape": sc.shape, **CONTROLLERS[controller], **(params or {})})
     path = make_path(sc.route, length)
@@ -272,11 +278,13 @@ def _fly(swarm, sc, par, path, n, rng, noise, t_max):
     bias, killed, landing = rng.normal(0, 1, (n, 2)) * noise.gps_bias, np.zeros(n, bool), np.zeros(n, bool)
     log = dict(t=[], p=[], v=[], theta=[], vref=[], tension=[], active=[], status=[])
     sent = lost = 0
-    skew, wall0 = [], time.time()
+    skew, lag, wall0 = [], [], time.time()
     for k in range(int(t_max / TICK)):
         t = k * TICK
         swarm.wait(lambda: min(swarm.clocks()) >= t, f"t={t:.1f}", 30)
-        skew.append(swarm.pace())
+        ahead, behind = swarm.pace(t)
+        skew.append(ahead)
+        lag.append(behind)
         apply(fx, radio, sc.faults, t)
         true = np.array([a.truth for a in swarm.v])
         if k % 10 == 0:                         # slow Gauss-Markov GNSS bias, plus spoofing
@@ -339,6 +347,7 @@ def _fly(swarm, sc, par, path, n, rng, noise, t_max):
             break
     return dict(log={k: np.array(v) for k, v in log.items()}, agents=agents, path=path, sc=sc, par=par, n=n,
                 loss=lost / max(1, sent), skew=float(np.max(skew)), skew_p99=float(np.percentile(skew, 99)),
+                lag=float(np.max(lag)), lag_p99=float(np.percentile(lag, 99)),
                 rate=t / (time.time() - wall0), text=[a.text for a in swarm.v],
                 autopilot=next((a.version for a in swarm.v if a.version), None))
 
@@ -371,7 +380,7 @@ def main():
                     base=a.base, workdir=wd)
             m = evaluate(r)
             m.pop("err")
-            m.update({k: r[k] for k in ("limits", "controller", "skew", "skew_p99", "rate", "autopilot")})
+            m.update({k: r[k] for k in ("limits", "controller", "skew", "skew_p99", "lag", "lag_p99", "rate", "autopilot")})
             m["cut"] = sorted({(j, why) for g in r["agents"] if g.id not in r["sc"].lost
                                for j, why in g.cut_reason.items() if j in g.cut})
             if a.out:
@@ -380,7 +389,7 @@ def main():
             print(f"{name:15s} seed {seed} {'ok  ' if m['success'] else 'FAIL'} arrived={m['arrived']!s:5} "
                   f"min_sep={m['min_sep']:5.2f} m  rms={m['rms_err']:5.2f} m  goal={m['goal_err']:4.1f} m  "
                   f"T={m['t_total']:5.0f} s  cut={m['cut']} false={m['false_cuts']}  "
-                  f"skew={m['skew']:.2f}/{m['skew_p99']:.2f} s x{m['rate']:.1f}", flush=True)
+                  f"skew={m['skew']:.2f}/{m['skew_p99']:.2f} s lag={m['lag']:.2f}/{m['lag_p99']:.2f} s x{m['rate']:.1f}", flush=True)
 
 
 if __name__ == "__main__":
