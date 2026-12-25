@@ -47,7 +47,9 @@ ALT0, TICK = 584.0, 0.1
 # 30 deg lean at about 11.5 m/s airspeed. "matched" uses the limits (Params.v_max, a_emerg, vz_max)
 # and the drag (Fleet.DRAG: 0.02 v^2 m/s^2) of the emulator's generic quad.
 LIMITS = {"stock": {}, "matched": dict(WP_SPD=12, WP_ACC=5, WP_SPD_UP=2.5, WP_SPD_DN=2.5, WP_ACC_Z=2.5)}
+LIMITS["matched_jerk20"] = dict(LIMITS["matched"], PSC_NE_JERK=20)   # default is 5 m/s^3
 MODELS = {"stock": None, "matched": dict(mdrag_coef=0, refAngle=45, refSpd=round(math.sqrt(9.81 / Fleet.DRAG), 2))}
+MODELS["matched_jerk20"] = MODELS["matched"]
 # "base": the generic controller of the main study. "guarded": the additions of the airframe study
 # (hard-braking barrier, ranging-tightened barrier, phase stamp) at the same 12 m / 8 m/s.
 CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=True, a_lead=5.0, a_follow=5.0,

@@ -6,8 +6,9 @@ re-ties itself when one lands or goes offline.
 
 **Paper:** [paper/paper.pdf](paper/paper.pdf)
 
-> The vehicles are a quadrotor emulator speaking the ArduCopter GUIDED-mode MAVLink subset.
-> **This has not been run on ArduPilot SITL or on hardware.**
+> The paper's results come from a quadrotor emulator speaking the ArduCopter GUIDED-mode MAVLink
+> subset. The swarm has since been flown on **ArduPilot SITL** (below), where it does worse. It has
+> not been flown on hardware.
 
 ## Results
 
@@ -41,6 +42,55 @@ python scripts/report_fleet.py
 from pearls.sim import run; from pearls.metrics import evaluate
 evaluate(run("slow", frame="tarot650", speed=10.0, spacing=5.0))
 ```
+
+### On real ArduPilot (SITL)
+
+Five ArduCopter 4.7.3 SITL instances, 1 km, noise level 1, 150 missions (`results/sitl.jsonl`).
+Each cell is missions succeeded / flown and the closest approach of any two airborne drones.
+
+| Scenario | base controller, matched limits | guarded controller, matched limits | base controller, stock limits |
+|---|---|---|---|
+| nominal | 4/4, 9.4 m | 4/4, 9.2 m | 2/2, 9.3 m |
+| curved | 4/4, 9.7 m | 4/4, 9.7 m | 2/2, 10.1 m |
+| slow | 4/4, 3.7 m | 4/4, 7.1 m | 2/2, 3.5 m |
+| slow_temporary | 3/4, 4.2 m | 3/4, 0.8 m | 2/2, 4.7 m |
+| stalled | 3/4, 1.2 m | 4/4, 2.3 m | 2/2, 3.2 m |
+| drift | 4/4, 7.8 m | 4/4, 9.2 m | 2/2, 6.2 m |
+| erratic | 0/4, 8.4 m | 0/4, 8.7 m | 1/2, 4.2 m |
+| spoofed | 4/4, 9.5 m | 4/4, 9.8 m | 0/2, 9.9 m |
+| offline | 4/4, 9.8 m | 4/4, 9.8 m | 2/2, 9.8 m |
+| landing | 4/4, 4.3 m | 0/4, 0.1 m | 1/2, 1.0 m |
+| crash | 4/4, 9.4 m | 4/4, 9.4 m | 2/2, 9.8 m |
+| front_lost | 4/4, 9.8 m | 4/4, 9.4 m | 2/2, 10.2 m |
+| outage | 4/4, 8.3 m | 4/4, 6.6 m | 2/2, 8.0 m |
+| two_lost | 4/4, 4.7 m | 4/4, 5.8 m | 2/2, 4.4 m |
+| cascade | 1/4, 0.2 m | 3/4, 0.4 m | 0/2, 0.9 m |
+| **All** | 51/60, 0.2 m | 50/60, 0.1 m | 24/30, 0.9 m |
+
+"Matched" gives SITL the emulator's drag and speed / acceleration limits; "stock" is SITL's default
+quad. "Guarded" adds the airframe study's hard-braking barrier. On the emulator both controllers
+pass all 15 scenarios (8 seeds each, 240/240). What differs on ArduPilot:
+
+- **Near-collisions when a pearl stops or lands.** The next pearl brakes and backs up into the one
+  behind. ArduPilot limits jerk (`PSC_NE_JERK`, 5 m/s^3 by default) and the emulator does not. With
+  `PSC_NE_JERK 20`, the 16 stalled / landing / cascade missions re-flown went from 7 to 14 successes.
+- **`erratic`** mostly "fails" without danger: ArduPilot smooths the weave so much that the drone is
+  not voted off, while the scoring expects it to be.
+- **Stock quad:** at 8 m/s into a 3 m/s wind it already leans about 30 deg, its limit, so it can slide
+  wide in turns. Fly slower or raise `ATC_ANGLE_MAX`.
+- **Votes against healthy drones** happen with an unusually large GNSS bias (about 2 m).
+
+```bash
+bash sitl/build.sh                                   # clones and builds ArduCopter 4.7.3 (Linux)
+python -m pearls.sitl --scenario offline             # one mission, 5x real time (--speedup)
+python -m pearls.sitl --scenario all --seeds 4 --out results/sitl.jsonl
+python -m pearls.sitl --scenario landing --controller guarded --limits matched_jerk20
+python scripts/report_sitl.py
+bash sitl/mavproxy_demo.sh 3 300                     # real time, through MAVProxy
+```
+
+Re-fly missions whose `skew_p99` (spread of the autopilots' clocks) is over 0.1 s: the computer
+was too busy or `--speedup` too high. 20 of the 150 were re-flown for that reason.
 
 ## Install
 
@@ -83,9 +133,10 @@ python scripts/report.py && python scripts/report_fleet.py && bash paper/make_ar
 - `pearls/sim.py`: deterministic lockstep simulator; `pearls/live.py`: real-time UDP
 - `pearls/scenarios.py`, `pearls/metrics.py`: faults and scoring
 
-## Using a real autopilot (untested)
+## Using a real autopilot
 
 `python -m pearls.live pearl --id 0 -n 5 --master <endpoint> --epoch <unix time>` runs one
 drone's controller against a MAVLink endpoint. Give all drones the same `--epoch`. The peer link
 is localhost-only, positions are relative to `LAT0/LON0` in `pearls/vehicle.py`, and there is no
-ranging sensor, so spoofing is not detected. Try it only in SITL first.
+ranging sensor, so spoofing is not detected. This runner
+has flown a nominal 300 m mission on SITL through MAVProxy, never on hardware.

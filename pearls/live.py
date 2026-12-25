@@ -5,7 +5,8 @@
   python -m pearls.live pearl --id 0 -n 5 --master udpout:127.0.0.1:7360
 
 `pearl` uses the ArduCopter GUIDED command set, so --master can in principle name a
-SITL or telemetry endpoint. That has NOT been tested against real ArduPilot.
+SITL or telemetry endpoint. Tested on ArduCopter SITL via MAVProxy (sitl/mavproxy_demo.sh),
+never on hardware. For faults and scoring on SITL use pearls.sitl.
 No ranging sensor exists here, so the range (spoofing) check is inactive.
 """
 import argparse
