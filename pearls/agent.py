@@ -307,8 +307,8 @@ class Agent:
 
         Allowed closing speed w solves w t_react + w^2 / (2 a) = h - d_safe outside d_safe;
         inside it the gap must open (only stop closing, if the gap is to a pearl further ahead).
-        With pr.jerk, braking takes a / jerk to build up and as long to end: the first adds to the
-        reaction time, and the speed still to be lost during the second counts as already lost.
+        With pr.jerk, acceleration takes a / jerk to build up and as long to end: the first adds to
+        the reaction time, and the speed still to change during the second counts as already changed.
         This is a constraint, not a force: the other terms cannot outvote it.
         """
         d = q - p
@@ -322,12 +322,12 @@ class Agent:
         if queued:
             gap = max(gap, 0.0)
         jerk, w, wsp = self.par.jerk, v, self.vsp
-        ramp = (lambda a: a / (2 * jerk)) if jerk else (lambda a: 0.0)
         if jerk:
-            brake = min(0.0, float(self.acc @ u))
-            wsp = self.vsp - brake * brake / (2 * jerk) * u
-            w = v - (brake * brake / (2 * jerk) + 1.0) * u   # v trails vsp
-        at = self.par.a_brake * (self.par.t_react + ramp(self.par.a_brake))
+            a = float(self.acc @ u)
+            dv = a * abs(a) / (2 * jerk)
+            wsp = self.vsp + dv * u
+            w = v + (dv - 1.0) * u           # v trails vsp: count it only if it is well above
+        at = self.par.a_brake * self._t_react(self.par.a_brake)
         allow = math.sqrt(at * at + 2 * self.par.a_brake * gap) - at if gap > 0 else 0.8 * gap
         over = max(float((w - vq) @ u), float((wsp - vq) @ u)) - allow
         if self.par.rss:
@@ -335,12 +335,16 @@ class Agent:
             # at its full limit a_lead; our own braking is a_follow after t_react
             af, al = self.par.a_follow, self.par.a_lead
             budget = gap + max(0.0, float(vq @ u)) ** 2 / (2 * al)
-            at = af * (self.par.t_react + ramp(af))
+            at = af * self._t_react(af)
             allow2 = math.sqrt(at * at + 2 * af * budget) - at if budget > 0 else 0.8 * budget
             over = max(over, max(float(w @ u), float(wsp @ u)) - allow2)
         if over <= 0:
             return acc
         return acc - (max(0.0, float(acc @ u)) + self.par.k_bar * over) * u
+
+    def _t_react(self, a):
+        """Reaction time, plus half the time that braking at a takes to build up."""
+        return self.par.t_react + (a / (2 * self.par.jerk) if self.par.jerk else 0.0)
 
     def _between(self, p, q, tan, ahead, cons):
         """Number of drones on the way from p to q, which is `ahead` metres further on."""
@@ -447,7 +451,7 @@ class Agent:
                 tgt = min(tgt, max(0.0, worst_speed - pr.k_lag * (worst - pr.lag0)))
             tgt = min(tgt, math.sqrt(2 * 0.8 * max(0.0, self.path.length - self.theta)))
             if pr.rss and pr.shape == "column":   # headway cap: ask only for a speed every link can absorb
-                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / pr.t_react))
+                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / self._t_react(pr.a_follow)))
             self.vref += max(-pr.a_dec * dt, min(pr.a_acc * dt, tgt - self.vref))
             if fresh and not pr.leader_follower:
                 th = float(np.median([k.theta + k.vref * (t - k.t) for k in fresh.values()] + [self.theta]))

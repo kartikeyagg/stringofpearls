@@ -56,7 +56,7 @@ CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=T
                                            k_stall=1.0)}
 # "jerk_aware": guarded, but its commands can be followed at ArduPilot's jerk limit (PSC_NE_JERK, 5 m/s^3),
 # it brakes for the whole queue ahead and hardly backs up. Use this one on ArduPilot.
-CONTROLLERS["jerk_aware"] = dict(CONTROLLERS["guarded"], jerk=4.0, queue=True, v_back=1.0)
+CONTROLLERS["jerk_aware"] = dict(CONTROLLERS["guarded"], jerk=4.0, queue=True, v_back=2.5)
 
 
 class Autopilot:
