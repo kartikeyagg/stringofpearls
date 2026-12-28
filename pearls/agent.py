@@ -51,6 +51,7 @@ class Params:
     dev_max: float = 6.0
     range_max: float = 2.5
     v_stall: float = 2.0
+    k_stall: float = 2.0         # ...while lagging this many lag0 behind its slot
     k_out: float = 3.0           # ...and this many times the typical peer's value
     k_sig_dev: float = 6.0       # ...and these many position-accuracy sigmas
     k_sig_rng: float = 5.0
@@ -62,6 +63,11 @@ class Params:
     drop: float = 12.0
     t_sink: float = 3.5          # leaving pearl keeps its speed while sinking, then brakes
     # switches for baselines / ablations
+    rss: bool = False            # also assume the drone ahead may brake at a_lead at any time
+    a_lead: float = 5.6
+    a_follow: float = 5.0
+    stamp_fix: bool = False      # broadcast theta at its time stamp (the first study did not)
+    use_range: bool = False      # tighten the constraint with inter-drone ranges
     links: bool = True
     adapt: bool = True
     heal: bool = True
@@ -144,6 +150,7 @@ class Agent:
         self.last_t = None
         self.land = False
         self.launched = False                 # string has started to move
+        self._adv = 0.0                       # phase advance applied in the last tick
         self.sigma = 0.5                      # own horizontal accuracy (GPS_RAW_INT.h_acc), m
 
     def hear(self, pkt):
@@ -154,7 +161,9 @@ class Agent:
             q.pkt = pkt
 
     def packet(self, t, p, v):
-        return Packet(self.id, t, p, v, self.theta, self.vref, self.status, self.key,
+        # theta has already been advanced to t + dt this tick; peers extrapolate from t
+        th = self.theta - self._adv if self.par.stamp_fix else self.theta
+        return Packet(self.id, t, p, v, th, self.vref, self.status, self.key,
                       sum(1 << j for j in self.accused))
 
     # ---- membership --------------------------------------------------------
@@ -220,10 +229,16 @@ class Agent:
                 res = abs(ranges[j] - float(np.linalg.norm(pj - p)))
                 q.rres += (res - q.rres) * min(1, dt / 1.0)
             q.t_rng = q.t_rng + dt if q.rres > range_max else 0.0
-            stalled = q.lag > 2 * pr.lag0 and q.speed < pr.v_stall
+            stalled = q.lag > pr.k_stall * pr.lag0 and q.speed < pr.v_stall
             # everyone slows behind (or is tied to) a stalled pearl: blame only the furthest behind
             if stalled and q.lag < max([self.me.lag] + [self.peers[i].lag for i in active if i != self.id]):
                 stalled = False
+            if stalled and self.par.rss:
+                # a pearl waiting for a re-joining one to drop back past it to the tail is not stalled
+                tan = self.path.slot(s)[1]
+                back = [(self.key, p)] + [(self.peers[i].pkt.key, self.peers[i].pkt.p) for i in active
+                                          if i != j and i != self.id]
+                stalled = not any(k > q.pkt.key and float((o - pj) @ tan) > -pr.d_member for k, o in back)
             q.t_stall = q.t_stall + dt if stalled and not excused else 0.0
             for cond, why in ((q.t_dev > pr.t_dev, "deviation"), (q.t_rng > pr.t_dev, "range"),
                               (q.t_stall > pr.t_stall, "stall")):
@@ -271,6 +286,18 @@ class Agent:
         g = radius / max(h, 1.0) - 1
         return self.par.k_rep * g * u + self.par.k_swirl * g * np.array([-u[1], u[0], 0])
 
+    def _ranged(self, p, j, q, ranges):
+        """Pull a peer's GNSS position toward us when the measured range says it is closer.
+
+        Navigation biases of two drones add up; a ranging radio measures the gap itself.
+        Used only to tighten the constraint, never to relax it.
+        """
+        if not self.par.use_range or j not in ranges:
+            return q
+        d = q - p
+        h = math.sqrt(float(d @ d))
+        return q if h < 1e-3 or ranges[j] >= h else p + d * (max(ranges[j], 0.05) / h)
+
     def _barrier(self, acc, p, v, q, vq, d_safe):
         """Project acc so the gap to q can never close faster than it can be braked.
 
@@ -289,6 +316,14 @@ class Agent:
         at = self.par.a_brake * self.par.t_react
         allow = math.sqrt(at * at + 2 * self.par.a_brake * gap) - at if gap > 0 else 0.8 * gap
         over = max(float((v - vq) @ u), float((self.vsp - vq) @ u)) - allow
+        if self.par.rss:
+            # responsibility-sensitive form: we must be able to stop behind q even if q brakes now
+            # at its full limit a_lead; our own braking is a_follow after t_react
+            af, al = self.par.a_follow, self.par.a_lead
+            budget = gap + max(0.0, float(vq @ u)) ** 2 / (2 * al)
+            at = af * self.par.t_react
+            allow2 = math.sqrt(at * at + 2 * af * budget) - at if budget > 0 else 0.8 * budget
+            over = max(over, max(float(v @ u), float(self.vsp @ u)) - allow2)
         if over <= 0:
             return acc
         return acc - (max(0.0, float(acc @ u)) + self.par.k_bar * over) * u
@@ -380,13 +415,17 @@ class Agent:
             if pr.adapt and worst > pr.lag0:
                 tgt = min(tgt, max(0.0, worst_speed - pr.k_lag * (worst - pr.lag0)))
             tgt = min(tgt, math.sqrt(2 * 0.8 * max(0.0, self.path.length - self.theta)))
+            if pr.rss and pr.shape == "column":   # headway cap: ask only for a speed every link can absorb
+                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / pr.t_react))
             self.vref += max(-pr.a_dec * dt, min(pr.a_acc * dt, tgt - self.vref))
             if fresh and not pr.leader_follower:
                 th = float(np.median([k.theta + k.vref * (t - k.t) for k in fresh.values()] + [self.theta]))
                 vr = float(np.median([k.vref for k in fresh.values()] + [self.vref]))
                 self.vref += pr.k_cons * dt * (vr - self.vref)
                 self.theta += max(-3, min(3, pr.k_cons * (th - self.theta))) * dt
+            th0 = self.theta
             self.theta = min(self.theta + self.vref * dt, self.path.length)
+            self._adv = self.theta - th0
 
         if self.status == TAKEOFF:            # the autopilot is climbing; do not wind up
             self.vsp = np.zeros(3)
@@ -423,7 +462,8 @@ class Agent:
         wide = 3 * max(0.0, self.sigma - 0.5)      # poorer navigation, wider safety radius
         # give-way rule: whoever is behind yields. Constraints from ahead are applied last, so
         # a pearl is never pushed into the one in front by the one behind it.
-        cons = [(k.p + k.v * (t - k.t), k.v, pr.d_member + wide) for k in fresh.values()]
+        cons = [(self._ranged(p, j, k.p + k.v * (t - k.t), ranges), k.v, pr.d_member + wide)
+                for j, k in fresh.items()]
         cons += [(o, vo, pr.d_other + wide) for o, vo in obstacles]
         cons = sorted(((float((c[0] - p) @ tan), c) for c in cons), key=lambda x: x[0])
         for ahead, (q, vq, ds) in cons:

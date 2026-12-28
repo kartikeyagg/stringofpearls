@@ -71,9 +71,17 @@ class Fleet:
     TAU_ATT = 0.2
     DRAG = 0.02
     A_H, A_UP, A_DN = 5.6, 4.0, 4.0
+    V_CLIMB = 2.5
+    A_SHAPE = None      # ArduCopter-style shaping of the horizontal velocity target (m/s^2)
 
-    def __init__(self, p0, noise, rng):
+    def __init__(self, p0, noise, rng, airframe=None):
         n = len(p0)
+        if airframe is not None:          # see pearls/airframes.py
+            self.KV, self.TAU_ATT, self.DRAG = airframe.kv, airframe.tau, airframe.drag
+            self.A_H, self.A_UP = airframe.a_tilt, airframe.a_up
+            self.A_DN = min(4.0, 0.8 * G)
+            self.V_CLIMB = airframe.climb
+            self.A_SHAPE = airframe.a_lim
         self.n, self.noise, self.rng = n, noise, rng
         self.p = np.array(p0, float)
         self.v = np.zeros((n, 3))
@@ -99,6 +107,7 @@ class Fleet:
         self.io = [codec(i + 1) for i in range(n)]
         self.out = [bytearray() for _ in range(n)]
         self._vn = np.zeros((n, 3))
+        self.shaped = np.zeros((n, 3))  # horizontal velocity target after kinematic shaping
 
     # ---- MAVLink side -------------------------------------------------
     def receive(self, i, data):
@@ -178,7 +187,7 @@ class Fleet:
         for i in range(n):
             if self.mode[i] == GUIDED and not math.isnan(self.tko[i]):
                 err = self.tko[i] - self.p[i, 2]
-                sp[i], ff[i] = (0, 0, min(2.5, max(-1.0, err))), 0
+                sp[i], ff[i] = (0, 0, min(self.V_CLIMB, 2.5, max(-1.0, err))), 0
                 if err < 0.5:
                     self.tko[i] = math.nan
                     self.vsp[i] = self.aff[i] = 0
@@ -195,6 +204,16 @@ class Fleet:
                     sp[i, :2] *= self.cap[i] / h
                     ff[i] = 0
                 sp[i] += self.add_v[i]
+        if self.A_SHAPE is not None:
+            # like ArduCopter's position controller, move the velocity target toward the request
+            # no faster than the acceleration limit, and clip the feed-forward to it
+            d = sp[:, :2] - self.shaped[:, :2]
+            h = np.hypot(d[:, 0], d[:, 1])
+            k = np.minimum(1.0, self.A_SHAPE * dt / np.maximum(h, 1e-9))
+            self.shaped[:, :2] += d * k[:, None]
+            sp[:, :2] = self.shaped[:, :2]
+            hf = np.hypot(ff[:, 0], ff[:, 1])
+            ff[:, :2] *= np.minimum(1.0, self.A_SHAPE / np.maximum(hf, 1e-9))[:, None]
         err = sp - (self.v + self._vn)
         cmd = ff + self.KV * err + self.integ
         h = np.hypot(cmd[:, 0], cmd[:, 1])

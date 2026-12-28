@@ -72,3 +72,30 @@ def apply(fleet, radio, faults, t):
             radio[i] = False
         else:
             raise ValueError(f.kind)
+
+
+T_CRUISE, V_REF, A_RAMP = 17.0, 8.0, 0.6   # cruise starts ~17 s; faults were written for 8 m/s
+
+
+def _dist(t, v):
+    """Distance flown by the string centre at time t, ramping up at A_RAMP to speed v."""
+    x = max(0.0, t - T_CRUISE)
+    tr = v / A_RAMP
+    return 0.5 * A_RAMP * x * x if x < tr else 0.5 * v * tr + v * (x - tr)
+
+
+def _time(s, v):
+    tr = v / A_RAMP
+    sr = 0.5 * v * tr
+    return T_CRUISE + (math.sqrt(2 * s / A_RAMP) if s < sr else tr + (s - sr) / v)
+
+
+def at_speed(sc, v):
+    """The same scenario for cruise speed v: each fault starts at the same point of the route,
+    lasts the same time, and a 'slow' fault keeps the same fraction of cruise speed."""
+    faults = []
+    for f in sc.faults:
+        t0 = _time(_dist(f.t0, V_REF), v)
+        val = f.val * v / V_REF if f.kind == "slow" else f.val
+        faults.append(Fault(f.kind, f.drone, t0, t0 + (f.t1 - f.t0), val))
+    return Scenario(sc.title, faults, sc.route, sc.shape, sc.lost)

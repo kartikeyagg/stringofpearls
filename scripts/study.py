@@ -8,6 +8,7 @@ from multiprocessing import Pool
 from pearls.metrics import evaluate
 from pearls.scenarios import SCENARIOS
 from pearls.sim import run
+from pearls.airframes import AIRFRAMES, v_headway
 
 FAULTS = ["slow", "stalled", "drift", "erratic", "spoofed", "offline", "landing", "outage", "cascade"]
 
@@ -31,16 +32,29 @@ def cells(group, seeds):
         g = [dict(d, scenario=s, n=n) for n in (5, 7, 10) for s in ("nominal", "slow", "drift", "offline", "landing")]
     elif group == "shape":
         g = [dict(d, scenario=s, shape=h) for h in ("column", "line", "vee") for s in ("nominal", "slow", "drift", "offline", "landing")]
+    elif group == "fleet":    # every scenario x airframe x cruise speed x link length
+        g = [dict(d, scenario=s, frame=f, speed=v, spacing=x, barrier="rss") for f in FRAMES for v in SPEEDS
+             for x in GAPS for s in SCENARIOS]
+    elif group == "fleet_cv":  # ablation: closing-speed barrier that assumes the drone ahead keeps its speed
+        g = [dict(d, scenario=s, frame=f, speed=v, spacing=x, barrier="cv") for f in FRAMES for v in SPEEDS
+             for x in GAPS for s in SCENARIOS]
     return [dict(c, seed=s) for s in range(SEED0, SEED0 + seeds) for c in g]
 
+FRAMES, SPEEDS, GAPS = list(AIRFRAMES), (2.0, 5.0, 10.0), (5.0, 10.0, 20.0)
+
 SEED0 = int(os.environ.get("SEED0", 2000))   # development used seeds < 2000; the paper uses 2000+
-KEY = ("scenario", "n", "eta", "shape", "variant", "seed")
-def key(c): return tuple(c[k] for k in KEY)
+KEY = ("scenario", "n", "eta", "shape", "variant", "seed", "frame", "speed", "spacing", "barrier")
+def key(c): return tuple(c.get(k) for k in KEY)
 
 def one(c):
     try:
-        r = run(c["scenario"], n=c["n"], eta=c["eta"], seed=c["seed"], variant=c["variant"], shape=c["shape"])
+        kw = {}
+        if c.get("frame"):
+            kw = dict(frame=c["frame"], speed=c["speed"], spacing=c["spacing"],
+                      params=dict(rss=False) if c["barrier"] == "cv" else None)
+        r = run(c["scenario"], n=c["n"], eta=c["eta"], seed=c["seed"], variant=c["variant"], shape=c["shape"], **kw)
         m = evaluate(r); m.pop("err")
+        if c.get("frame"): m["barrier"] = c["barrier"]
         m["reasons"] = [a.cut_reason for a in r["agents"]]
         return m
     except Exception as e:
