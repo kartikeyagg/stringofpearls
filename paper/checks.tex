@@ -1,0 +1,35 @@
+\section{Paired tests on new seeds}\label{sec:checks}
+All follow-up missions use five vehicles, a 1\,km route, 12\,m links and nominal noise. Each emulator scenario has four new seeds, unique across scenarios, reused only across the methods being compared. For uncertainty in mean differences we draw 10,000 bootstrap samples of whole pairs within each scenario, keeping scenario weights equal (resampling seed 729). We report percentile intervals (95\%). With only four draws per scenario these intervals describe sensitivity to the sampled disturbances. They omit uncertainty in the vehicle model and in which faults occur.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.98\textwidth]{paired}
+\caption{Robust displacement comparisons on the emulator. Markers show means and horizontal lines span four seeds. Lower error and larger separation are preferable. Rejoin is a 10\,s radio outage.}\label{fig:paired}
+\end{figure*}
+
+\subsection{Effect of timestamp alignment}
+In the original emulator study each controller integrated the phase before sending its packet. The packet therefore carried $\theta(t+\Delta t)$ with timestamp $t$. The receiver extrapolated an extra tick, repeatedly pulling the group ahead. The correction subtracts the actual phase increment before transmission, including at the route endpoint. We replay both versions on the same 60 new scenario--seed pairs across all 15 scenarios (seeds $91000+100j+i$, scenario index $j$ in the original order and $i=0,\ldots,3$).
+
+The original succeeds in \RevOldOK/60 missions and the correction in \RevFixOK/60. Their respective minimum separations are \RevOldMin{} and \RevFixMin\,m. In the nominal scenario, mean travel time changes from \RevOldNomTime{} to \RevFixNomTime\,s. Across scenarios, the paired mean change is \RevTimeDiff\,s (interval $\RevTimeDiffCI$\,s) and the change in RMS formation error is $\RevErrorDiff$\,m ($\RevErrorDiffCI$\,m). A change in speed can change where the fault occurs. The corrected runs therefore stand separately from the original noise sweep and size ablations.
+
+Zero failures in the 60 corrected trials still allow a one-sided 95\% upper bound of $1-0.05^{1/60}=4.87\%$ on the mean failure probability for this fixed mix, assuming independent seed draws. Indeed, for failure probabilities $p_i$, the probability of zero failures is $\prod_i(1-p_i)\le(1-\bar p)^{60}$ by the arithmetic--geometric mean inequality. The 60 legacy outcomes use the same seeds and cannot double the sample size.
+
+\subsection{Detecting alternating excursions}
+A weaving vehicle can reverse direction before its smoothed deviation has spent two seconds above threshold. We add an optional test on the signed lateral component of the extrapolated slot error. An excursion must exceed $0.8$ times the adaptive deviation threshold on one side for at least 0.4\,s. If an excursion on the opposite side qualifies within 8\,s of the last qualifying sample, the observer accuses that peer. Obstacle and rejoin exemptions or a packet age above 0.4\,s clear the evidence. The vote is unchanged. The rule uses the known failure pattern and calls for testing on other periods, legitimate turns and abrupt wind changes.
+
+On matched ArduCopter SITL we repeated the 9\,s period weave with the jerk-aware controller, with and without this addition, on seeds 130--132. The original detector recorded removal of the weaving drone in \RevBeforeCut/3 missions and the addition in \RevAfterCut/3. The corresponding mission scores were \RevBeforeOK/3 and \RevAfterOK/3. On three additional controls (nominal, curved and returning, seed 133 with scenario-specific streams), the addition produced \RevControlsOK/3 successes and \RevControlsFalse{} runs with an incorrect removal. Across these nine missions the minimum sampled separation was \RevCheckMin\,m. At $3\times$ simulation speed, the largest per-run 99th percentile of clock skew or lag was \RevCheckTiming\,s. With only three independent trials of one weave command, three detections give a one-sided exact 95\% lower bound of $0.05^{1/3}=36.8\%$ under a common detection probability. These controls cannot estimate a rare false-alarm rate.
+
+\subsection{Robust displacement comparisons}
+We compare three couplings in the emulator. All use the same anchor, speed governor, membership repair, alternating detector and jerk-aware braking. The path uses its two immediate neighbours where available. Each alternative uses all fresh active neighbours and the relative slot residual $e_{ij}=(p_j-p_i)-(q_j-q_i)$, with extrapolation as above. The W-MSR variant adds a zero self residual and, on each coordinate, removes the most positive and most negative entries if present before averaging~\cite{msr}. The Huber variant averages the residuals, including self, after clipping their norms to 1\,m~\cite{patel}. Each filtered mean replaces the entire link term with gain $2k_s$ and saturation 3\,m/s$^2$. The alternatives therefore also differ in topology and relative velocity feedback. These are adaptations of robust consensus rules, with no claim to reproduce a complete published flight system.
+
+\begin{table}[t]
+\centering\caption{Matched emulator comparison. Each row uses the same 24 seeds. RMS and time are means. Minimum is over all runs.}\label{tab:paired}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrr r}\toprule
+Coupling & Success & RMS (m) & Min (m) & Time (s)\\\midrule
+Path & \RevPathOK/24 & \RevPathRMS & \RevPathMin & \RevPathTime\\
+W-MSR & \RevTrimOK/24 & \RevTrimRMS & \RevTrimMin & \RevTrimTime\\
+Huber & \RevHubOK/24 & \RevHubRMS & \RevHubMin & \RevHubTime\\\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:paired} and Fig.~\ref{fig:paired} cover six scenarios in plot order, with seeds $101000+100j+i$. Relative to the path, mean RMS error changes by $\RevTrimDiff$\,m ($\RevTrimDiffCI$\,m) for W-MSR and $\RevHubDiff$\,m ($\RevHubDiffCI$\,m) for Huber. All three couplings completed all 24 missions. W-MSR had a small tracking advantage, about 2\,cm, while Huber gave the largest minimum clearance. Thus these trials provide no evidence that path feedback is necessary for recovery under the shared policy. They do not establish superiority over independently tuned end-to-end controllers.

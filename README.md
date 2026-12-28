@@ -4,13 +4,41 @@ Fault-tolerant drone swarm formation. Each drone is a pearl on a virtual string 
 along the route. The string slows down for a slow pearl, votes off a misbehaving one, and
 re-ties itself when one lands or goes offline.
 
-**Paper:** [paper/paper.pdf](paper/paper.pdf)
+## Revision experiments
 
-> The paper's first two studies use a quadrotor emulator speaking the ArduCopter GUIDED-mode MAVLink
-> subset; the third flies **ArduPilot SITL** (below) with 5 and 15 drones. It has
-> not been flown on hardware.
+The [full preprint](paper/paper.pdf) and [anonymous IROS draft](paper/iros.pdf) share the same follow-up results. [Validation notes](VALIDATION.md) describe the design and scope. See the [hardware study plan](paper/flight_validation.md) for proposed future work. No physical aircraft were flown.
 
-## Results
+- The phase in a new controller's packet is aligned to its timestamp. The original emulator results below, including the first noise sweep, use the old packet timing. Use the paired timing experiment for corrected travel times.
+- The SITL default remains `jerk_aware`. The optional `alternating` controller adds a signed excursion test. The `trim` and `huber` alternatives use that test and replace path links with robust all-peer displacement feedback.
+- The published baseline commit is `2fd2a73`. The follow-up adds 120 emulator timing missions, 72 emulator coupling missions and nine ArduCopter SITL missions in `results/revision/`. The original logs remain unchanged.
+
+### Rebuild or rerun
+
+On x86-64 Linux, `bash sitl/install_linux.sh` installs the official ArduCopter 4.7.3 simulator and checks both SHA-256 digests. A source build remains available via `sitl/build.sh`. For just the emulator and analysis, install `requirements.txt`. For the PDFs, install pdfLaTeX, latexmk, Poppler, IEEEtran, algorithms and algorithmicx. The conference uses the [PaperCept class](https://ras.papercept.net/conferences/support/files/ieeeconf.zip).
+
+### Commands
+
+    source .venv/bin/activate
+    python sitl/verify_proxy.py
+    python -m pytest -q
+    python scripts/braking_pairs.py
+    python scripts/report_revision.py
+    bash paper/make_arxiv.sh
+    python scripts/audit_paper.py
+
+The build script compiles both manuscripts, extracts the generated `paper/arxiv.tar.gz` to a clean directory, recompiles it and checks the extracted PDF text against the full preprint. Use a fresh output directory to execute trials without touching the included data. Runners skip completed cells.
+
+    python scripts/recheck.py timing 2 --output results/raw/repeat
+    python scripts/recheck.py coupling 2 --output results/raw/repeat
+    bash scripts/check_weave.sh results/raw/repeat/weave.jsonl
+
+The report reads the tracked data under `results/revision/`. To analyse a new campaign independently, run the following from the repository root after completing all three designs. It writes figures and LaTeX outputs to a separate directory.
+
+    mkdir -p results/raw/paper/figures
+    PYTHONPATH=scripts python -c 'from pathlib import Path; import report_revision as r; r.DATA=Path("results/raw/repeat"); r.OUT=Path("results/raw/paper"); r.main()'
+
+
+## Original results
 
 Five drones, 1 km, 1350 simulated missions in total:
 
@@ -124,7 +152,7 @@ crash front_lost outage two_lost cascade`. Add your own in `pearls/scenarios.py`
 Noise level 1 is nominal (0.5 m GNSS bias, 3 m/s wind with gusts, 10 % packet loss, about 70 ms
 delay). 0 turns all noise off; the study goes up to 4.
 
-## Reproduce the paper
+## Reproduce the original emulator tables
 
 ```bash
 python scripts/study.py results/runs.jsonl main 20                          # resumable
@@ -132,7 +160,7 @@ python scripts/study.py results/runs.jsonl noise,ablation,size,shape 10
 python scripts/report.py && python scripts/report_fleet.py && bash paper/make_arxiv.sh
 ```
 
-`results/runs.jsonl` already holds every run in the paper, so the last line alone rebuilds it.
+`results/runs.jsonl` contains the legacy study. Its scripts explicitly use the old timestamp convention for reproducibility. The separate follow-up uses both conventions.
 
 ## Layout
 

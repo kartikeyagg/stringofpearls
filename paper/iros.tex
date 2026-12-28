@@ -1,0 +1,163 @@
+\pdfoutput=1
+\documentclass[letterpaper,10pt,conference]{ieeeconf}
+\overrideIEEEmargins
+\usepackage{amsmath,amssymb,graphicx,booktabs,cite,url}
+\graphicspath{{figures/}}
+\input{followup}
+\makeatletter\newcommand{\rows}[1]{\@@input #1 }\makeatother
+\title{\LARGE\bf Fault Recovery in Moving Drone Formations\\under Jerk-Limited Braking}
+\author{}
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\pagestyle{empty}
+
+\begin{abstract}
+A formation that slows for a failing vehicle must also stop the next vehicle from overshooting. We study this problem with a moving chain of slots, local membership votes and automatic gap closure. In a custom emulator, three controllers completed all 360 five-drone missions. On ArduCopter 4.7.3 in software-in-the-loop simulation, a controller with a braking-distance constraint brought drones within 2\,m in 8 of 60 matched missions. Its jerk-aware revision had no such event in 120 matched missions and met the complete mission criteria in 111. In a 12-case ablation, lowering speed alone left six proximity events. Reshaping commands and accounting for the queue removed all observed events at the original speed setting. A separate detector test addresses a weaving fault that escaped the original voting rule. We derive a local result for fixed membership and compare the chain against two robust displacement filters. All experiments are simulated.
+\end{abstract}
+
+\section{Introduction}
+When one drone slows, retaining it can be preferable to expelling it. When it lands, the others should close the gap. A radio interruption produces a third case. A vehicle that appears to have left can return to find its slot occupied. These cases create opposed demands on a follower. It must catch up after a loss yet retain enough room to brake if the vehicle ahead stops. A flight controller that limits jerk can keep braking after the obstacle has cleared.
+
+We study these demands on a one-kilometre route. We combine a distributed virtual structure with speed adaptation, majority voting and ordered re-entry. Our first contribution is a controller that exposes the same velocity and acceleration interface to an emulator and to an autopilot. Our second is a controlled comparison of a lower cruise cap and a set of command changes for a jerk-limited autopilot. Our third is a paired evaluation of timestamp correction, robust coupling and oscillatory fault detection. We report negative results alongside nominal performance.
+
+\section{Related work}
+Virtual structures prescribe a moving reference for each vehicle~\cite{lewis}. Formation-control methods differ in what relative measurements they require~\cite{oh}. Physical flocking experiments demonstrate the importance of tuning under flight dynamics~\cite{vasarhelyi}. Here a chain defines the local tracking forces, while membership and speed use broadcasts from the entire group. Stability of a fixed tracking model and attenuation of disturbances along a string~\cite{swaroop} are distinct questions.
+\input{context}
+
+\section{A moving chain with membership repair}
+\subsection{Geometry and local feedback}
+Let $r(s)$ be a route parametrised by arc length with tangent $\hat t(s)$. A drone stores a phase $\theta$, speed $v_s$ and ordered active set. For a column of $n$ members the desired slot of rank $k$ is
+\begin{equation}
+q_k=r(\theta+a_k),\qquad a_k=((n-1)/2-k)d,\qquad \dot\theta=v_s ,
+\end{equation}
+where $d=12$\,m and $k=0,\dots,n-1$. On a membership change, existing offsets slide towards their new values at up to 2\,m/s. A returning drone receives a key based on return time and joins at the back. Coordinates extend along the tangent beyond the endpoints to accommodate a centred formation.
+
+Every 0.1\,s each agent broadcasts its estimated position $p_i$, velocity $v_i$, phase, speed, order key, status and accusations. Peers extrapolate position and phase to the local time. Write $u_i$ for the commanded velocity, $e_i=p_i-q_i$ for the tracking error and $\mathcal N_i$ for the adjacent members. Before saturation, repulsion and braking, the controller computes
+\begin{align}
+\dot u_i={}&-k_pe_i-b(u_i-v_s\hat t_i)\nonumber\\
+&+\sum_{j\in\mathcal N_i}\left[k_s(e_j-e_i)+c(v_j-v_i)\right].
+\end{align}
+We use $k_p=0.35$, $b=1.2$, $k_s=0.25$, $c=0.40$ in SI units. The anchor and each link are limited to 3 and 1.5\,m/s$^2$ respectively. Repulsion includes a sideways term for head-on approaches. After limiting the sum to 3.5\,m/s$^2$, we apply braking, limit emergency acceleration to 5\,m/s$^2$ and integrate the velocity setpoint. The autopilot receives velocity and acceleration feed-forward.
+
+\subsection{Scope of the linear result}
+Fix the graph and offsets on a straight route and prescribe a common phase advancing at constant speed. Exclude saturation, feed-forward, delay, repulsion, consensus dynamics and safety corrections. For the first-order model $\tau\dot v_i=u_i-v_i$, substituting $u_i=\tau\dot v_i+v_i$ and projecting onto a path Laplacian eigenmode with eigenvalue $\mu$ gives the polynomial
+\begin{equation}
+\tau z^3+(1+b\tau)z^2+(b+c\mu)z+k_p+k_s\mu.
+\end{equation}
+All coefficients are positive. The Routh test requires $(1+b\tau)(b+c\mu)>\tau(k_p+k_s\mu)$. Sufficient conditions for all $\mu\ge0$ are
+\begin{equation}
+b(1+b\tau)>\tau k_p,\qquad c(1+b\tau)\ge \tau k_s .
+\end{equation}
+The chosen gains satisfy both for every $\tau>0$. This proves exponential decay for each fixed finite path in the reduced model. It supplies neither a switching proof nor a bound on disturbance propagation as the formation grows. Changing the graph changes the state coordinates and the control inputs. We study transitions by simulation.
+
+\subsection{Speed and fault decisions}
+Phase and speed move towards the medians of the local and fresh peer estimates. For the largest filtered along-route lag $\ell>2.5$\,m among unaccused members, let $\hat v$ be that member's filtered speed. The cruise target falls to the smaller of the requested speed and $\max(0,\hat v-0.4(\ell-2.5))$. This lets a slow member remain in the formation. The target also observes a stopping ramp near the end of the route.
+
+After launch, each observer monitors smoothed lateral, vertical and forward deviation, and the discrepancy between inter-vehicle range and reported positions. The deviation threshold is the maximum of 6\,m, six navigation standard deviations and three times the lower median peer deviation. The corresponding range thresholds are 2.5\,m, five standard deviations and three times the lower median residual. An excess lasting over two seconds prompts an accusation. A separate test checks for persistent lag at under 2\,m/s for eight seconds. It applies only to the most delayed member, with exceptions for avoidance and re-entry. Accusations lapse after five seconds without evidence.
+
+At least three active members are required for voting. Each receiver removes a peer when a strict majority of its other active members accuse it. A vehicle that learns of its own eviction lands. Local lists can disagree during packet loss. The vote assumes cooperation and does not tolerate arbitrary collusion.
+
+A landing announcement or 1.5\,s of silence removes a peer from the active list. An isolated vehicle targets an altitude 12\,m lower, maintains forward speed for 3.5\,s, then brakes and eventually lands if contact has not returned after 20\,s of isolation. Others predict its motion and treat it as an obstacle. On recovery it adopts the group medians. The re-entry exemption grows with column length so a returning vehicle can drop behind the tail.
+
+\section{Braking against a queue}
+\subsection{Closing speed and headway}
+For a horizontal distance $h$, margin $D$, reaction time $t_r$ and planned deceleration $a_b$, the first rule bounds closing speed $w$ by
+\begin{equation}
+w t_r+w^2/(2a_b)\le h-D .
+\end{equation}
+If the leader starts braking too, a relative-speed limit alone can miss a danger at zero closing speed. Following the stopping-distance construction in~\cite{rss}, a follower with approach speed $v_f$ checks
+\begin{equation}
+v_f t_r+v_f^2/(2a_F)\le h-D+v_l^2/(2a_L),
+\end{equation}
+where $v_l$ is the nonnegative speed away along the line of approach. At common speed and equal braking rates this gives $v\le(d-D)/t_r$ under the assumed one-dimensional braking model. The guarded controller targets at most 90\% of this value, tightening the distance estimate with a measured range. We use $D=5$\,m for members at nominal accuracy, $t_r=0.5$\,s and $a_F=a_L=5$\,m/s$^2$. For closing speed alone, $a_b=2$\,m/s$^2$.
+
+When a limit is exceeded the controller removes positive acceleration along the approach direction and adds braking proportional to excess speed. The coefficient is 2.5\,s$^{-1}$. It processes rear constraints first so a conflict ahead can override pressure from behind. Finite control authority, sequential updates and noisy state estimates preclude a separation guarantee.
+
+\subsection{Autopilot response}
+ArduCopter limits horizontal jerk to 5\,m/s$^3$ in the tested configuration. A step from zero to 5\,m/s$^2$ of braking then takes one second. During the ramp the follower loses less speed than the ideal constant-deceleration model predicts. Releasing the brake takes time too. In our initial trials a follower could reverse into the vehicle behind.
+
+We use a planning jerk $j_c=4$\,m/s$^3$. Ramping to $a$ over $a/j_c$ incurs half the ideal speed reduction during the ramp. We approximate that deficit by adding $a/(2j_c)$ to $t_r$ in both constraints and the speed cap. This is a planning approximation. For the current signed acceleration component $a$ the speed change while ramping it back to zero is $a|a|/(2j_c)$. We add this to the larger of commanded approach speed and measured approach speed minus 1\,m/s, allowing for tracking lag.
+
+A brake command for a more distant vehicle reserves an extra $D$ for each intervening member. A rate limiter bounds changes before a final retreat override, which limits backward motion to 2.5\,m/s when followed closely. The revised headway cap is $0.9(12-5)/(0.5+5/8)=5.6$\,m/s. We separate that cap from the command changes experimentally.
+
+\section{Experimental design}
+\subsection{Vehicles and communication}
+The custom emulator integrates thrust, quadratic drag, a PI velocity loop and a 0.2\,s tilt lag at 50\,Hz. It accepts MAVLink~2 commands and returns telemetry at the control rate. The nominal noise model includes a slowly evolving position bias (0.5\,m standard deviation per axis, 60\,s time constant), 0.08\,m white position noise and 0.1\,m/s velocity noise. Wind is 3\,m/s plus 1\,m/s gusts. Range noise is 0.15\,m. The radio drops 10\% of packets and delays others by 40\,ms plus exponential jitter of mean 30\,ms.
+
+In software-in-the-loop (SITL) trials a separate ArduCopter 4.7.3 process runs the estimator, controllers and vehicle simulation for each drone~\cite{sitl}. A companion sends velocity and acceleration targets over TCP in GUIDED mode. We inject horizontal GPS offsets once per second and read the velocity estimate directly. The radio and range models remain external. Scripted faults alter commands, position inputs, radio availability, operating mode or simulated motors. The vehicles neither collide physically nor disturb one another aerodynamically.
+
+The matched quadrotor uses the emulator's drag parameters and command limits. A stock configuration retains the default simulated vehicle. A pacing loop slows instances whose clocks advance ahead of the others. We record both the clock spread and how far the slowest instance runs ahead of the companion. The largest within-run 99th percentile of either quantity in the original 381 SITL trials was 0.10\,s. Wall-clock scheduling can still change the outcome on a repeated seed.
+
+\subsection{Routes, faults and scoring}
+The nominal route is straight at 30\,m altitude. A curved case adds a lateral deviation of up to 60\,m over the same 1\,km longitudinal span. The remaining cases include a persistent 4\,m/s limit, a temporary slowdown, stall, sideways departure, weaving, GPS drift, permanent radio loss, landing, motor loss, loss of the front member, a 10\,s outage, two departures and a cascade combining slowdown, departure and landing. In the weave case the harness adds a lateral velocity command with amplitude 8\,m/s and period 9\,s starting at 60\,s.
+
+At each 10\,Hz sample we compute 3D centre distance for all pairs above 2\,m altitude, including departing vehicles. A proximity event means at least one sample at or below 2\,m. To succeed, a mission must avoid these events. All scripted survivors must report completion and finish within 6\,m horizontally of their assigned slots, with the mean projected position within 10\,m of the endpoint. The returning vehicle belongs at the tail. This score uses the expected survivors and does not check the vote directly. We therefore inspect removal records separately.
+
+We fit a common phase by averaging projected positions minus slot offsets over the scripted membership. From the first mean survivor reference speed above 0.5\,m/s to the first survivor reporting completion, we calculate the RMS over members and time of the 3D slot errors. Travel times use this same interval. The metrics omit transient separation violations between samples.
+
+\section{Transfer to the flight autopilot}
+\subsection{Where the emulator was optimistic}
+The original controller uses the closing-speed rule and broadcasts its phase one tick ahead of its timestamp. The guarded version corrects the timestamp, lowers the stall lag threshold, uses measured ranges in braking, and adds the second constraint and headway cap. The revised version adds the jerk-aware command changes and the lower cap. The comparison between the original and guarded controllers changes several factors at once. We isolate the effect of timestamp alignment separately in Sec.~\ref{sec:checks}.
+
+\begin{table}[t]
+\centering\caption{Original SITL campaign. Each group covers 15 scenarios. Events count missions. Minimum separation is in metres.}\label{tab:transfer}
+\small\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{llrrr}\toprule
+Vehicle & Controller & Success & Events & Minimum\\\midrule
+5 matched & Original & 48/60 & 6 & 0.27\\
+5 matched & Guarded & 48/60 & 8 & 0.04\\
+5 matched & Revised & 111/120 & 0 & 5.05\\
+5 stock & Original & 24/30 & 2 & 0.45\\
+5 stock & Revised & 28/30 & 0 & 4.99\\
+15 matched & Revised & 42/45 & 0 & 3.07\\\bottomrule
+\end{tabular}
+\end{table}
+
+On the emulator, each controller passed 120/120 five-drone trials. The revised controller also passed 45/45 with 15 drones. Table~\ref{tab:transfer} shows the change on SITL. In the matched five-drone trials, adding a hard-braking constraint did not resolve the proximity events. The closest sampled approach in the guarded set was 0.04\,m. The revised controller avoided the threshold in all 195 missions across matched and stock vehicles and both swarm sizes. These are descriptive counts for the tested scenarios. They do not imply zero risk.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.98\textwidth]{sitl}
+\caption{Closest sampled approach in each matched SITL mission. Each marker represents a mission. The line marks 2\,m. Stalls, landing and the cascade expose braking failures in the earlier controllers.}\label{fig:sitl}
+\end{figure*}
+
+The matched five-drone revised set included four seeds per scenario used during development and four additional seeds. On the latter, 56/60 met the mission criteria. All four misses were weaving faults. The remaining miss in the development set beyond the four weaving cases was a healthy vehicle removed after a temporary slowdown. The range residual implicated it when its navigation bias was unusually large.
+
+\subsection{Speed or command changes?}
+\begin{table}[t]
+\centering\caption{Landing, stall and cascade, four shared seeds each. Travel time is the mean in seconds. Both separation columns use metres.}\label{tab:factor}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrr}\toprule
+Change & Success & Events & Min & Median & Time\\\midrule
+\rows{table_sitl_ablation.tex}\bottomrule
+\end{tabular}
+\end{table}
+We revisit the three failure-prone scenarios at four shared seeds. Table~\ref{tab:factor} reuses 12 guarded and 12 revised missions from Table~\ref{tab:transfer} and adds 36 missions. With the guarded commands and a 5.6\,m/s cap, six of twelve missions still crossed the threshold. With revised commands but no extra cap, none did. Raising the simulated autopilot jerk setting from 5 to 20\,m/s$^3$ also removed all observed events with the guarded controller. This intervention supports jerk limitation as a contributor. The command comparison bundles acceleration shaping, braking prediction, queue reservation and retreat limits. Their individual effects remain unresolved.
+
+The extra cap has a measurable cost. In nominal matched cases the mean time increased from 139\,s with the guarded controller to 189\,s with the revised controller. In the stress cases, adding the extra cap to the reshaped commands increased mean time from 185 to 205\,s without lowering the observed event count. A larger safety study is needed before drawing a conclusion about removing that margin.
+
+\input{braking}
+
+\subsection{Length and re-entry}
+With 15 vehicles the column spans 168\,m. The closest approach, 3.07\,m, occurred during re-entry after a radio outage. In development the returning drone could exhaust a fixed 25\,s exemption before reaching the tail and be classified as stalled. We therefore extended the exemption to the larger of 25\,s and column length divided by offset speed. This change used seed 0, which remains in the 15-vehicle results. Each scenario has just three seeds. Nominal RMS error was 0.69\,m compared with 0.67\,m for five vehicles.
+
+\input{checks}
+
+\section{Limitations and conclusion}
+All vehicles in a trial use one model and share a radio neighbourhood and a common time base. A partition could lead to incompatible votes. Position spoofing detection relies on inter-vehicle ranges. Neither a malicious vehicle that ignores a removal command nor sustained collusion has been evaluated. Fault times and amplitudes cover only a small part of the possible disturbances. The original stress cases were selected after observing failures, so the ablation primarily diagnoses those failures.
+
+The most consequential discrepancy was the braking response. A custom simulator predicted success for all three controllers, whereas the flight autopilot exposed repeated proximity events. In the tested cases, changing how followers brake was more effective than reducing cruise speed alone. The formation also needs a separate test for membership errors, since generous separation can coexist with a missed fault. Flight logs and independent measurements of actual vehicle spacing are needed before drawing conclusions about hardware.
+
+\section*{Disclosure}
+Claude (Anthropic) assisted with the original simulator, experiments and text. OpenAI Codex assisted with follow-up implementations, simulations, analysis and drafting. The author takes responsibility for the manuscript.
+
+\begin{thebibliography}{99}
+\bibitem{lewis} M. A. Lewis and K.-H. Tan, ``High precision formation control of mobile robots using virtual structures,'' \emph{Autonomous Robots}, vol. 4, no. 4, pp. 387--403, 1997.
+\bibitem{oh} K.-K. Oh, M.-C. Park, and H.-S. Ahn, ``A survey of multi-agent formation control,'' \emph{Automatica}, vol. 53, pp. 424--440, 2015.
+\bibitem{vasarhelyi} G. V\'as\'arhelyi \emph{et al.}, ``Optimized flocking of autonomous drones in confined environments,'' \emph{Science Robotics}, vol. 3, no. 20, 2018.
+\bibitem{swaroop} D. Swaroop and J. K. Hedrick, ``String stability of interconnected systems,'' \emph{IEEE Trans. Autom. Control}, vol. 41, no. 3, pp. 349--357, 1996.
+\bibitem{rss} S. Shalev-Shwartz, S. Shammah, and A. Shashua, ``On a formal model of safe and scalable self-driving cars,'' arXiv:1708.06374, 2017.
+\bibitem{sitl} ArduPilot Dev Team, ``SITL simulator (software in the loop),'' \url{https://ardupilot.org/dev/docs/sitl-simulator-software-in-the-loop.html}, accessed Dec. 2026.
+\input{recent}
+\end{thebibliography}
+\end{document}
