@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 latexmk -pdf -interaction=nonstopmode -halt-on-error paper.tex >/dev/null
 out=$(mktemp -d)
 mkdir -p "$out/figures"
-cp paper.tex numbers.tex numbers_fleet.tex table_*.tex "$out/"
+cp paper.tex numbers.tex numbers_fleet.tex numbers_sitl.tex table_*.tex "$out/"
 # only figures the paper uses, as PDF
 for f in $(grep -o 'includegraphics\[[^]]*\]{[^}]*}' paper.tex | sed 's/.*{\(.*\)}/\1/'); do
   cp "figures/$f.pdf" "$out/figures/"

@@ -67,6 +67,11 @@ class Params:
     a_lead: float = 5.6
     a_follow: float = 5.0
     stamp_fix: bool = False      # broadcast theta at its time stamp (the first study did not)
+    jerk: float = 0.0            # m/s^3 the autopilot can follow (ArduPilot PSC_NE_JERK); 0 = ignore
+    cap_jerk: bool = True        # count the build-up of braking in the headway cap (False: ablation)
+    long_rejoin: bool = False    # excuse a re-joining pearl for as long as this string needs (n > 5)
+    queue: bool = False          # leave room for the pearls in between when braking for one further ahead
+    v_back: float = math.inf     # m/s, fastest retreat along the route while a pearl is close behind
     use_range: bool = False      # tighten the constraint with inter-drone ranges
     links: bool = True
     adapt: bool = True
@@ -138,6 +143,7 @@ class Agent:
         self.key = 0.0
         self.status = TAKEOFF
         self.vsp = np.zeros(3)
+        self.acc = np.zeros(3)                # acceleration commanded in the last tick
         self.accused, self.cut = set(), set()
         self.cut_reason = {}
         self.me = Peer(None)
@@ -207,6 +213,8 @@ class Agent:
     def _monitor(self, t, dt, p, ranges, active, obstacles):
         pr = self.par
         dev_max, range_max = self._limits(active)
+        # a re-joining pearl drops back to the tail at the re-tie speed: the longer the string, the later
+        grace = max(25.0, (self.n0 - 1) * pr.spacing / pr.retie) if pr.long_rejoin else 25.0
         for j in active:
             if j == self.id:
                 continue
@@ -223,7 +231,7 @@ class Agent:
             q.dev += (dev - q.dev) * min(1, dt / 1.0)
             # a pearl dodging a known obstacle, or climbing back after re-joining, is excused
             excused = any(np.hypot(*(pj - o)[:2]) < pr.r_other + 6 for o, _ in obstacles) \
-                or t - q.pkt.key < 25 * (q.pkt.key > 0)
+                or t - q.pkt.key < grace * (q.pkt.key > 0)
             q.t_dev = q.t_dev + dt if q.dev > dev_max and not excused else 0.0
             if j in ranges:
                 res = abs(ranges[j] - float(np.linalg.norm(pj - p)))
@@ -298,11 +306,13 @@ class Agent:
         h = math.sqrt(float(d @ d))
         return q if h < 1e-3 or ranges[j] >= h else p + d * (max(ranges[j], 0.05) / h)
 
-    def _barrier(self, acc, p, v, q, vq, d_safe):
+    def _barrier(self, acc, p, v, q, vq, d_safe, queued=False):
         """Project acc so the gap to q can never close faster than it can be braked.
 
         Allowed closing speed w solves w t_react + w^2 / (2 a) = h - d_safe outside d_safe;
-        inside it the gap must open.
+        inside it the gap must open (only stop closing, if the gap is to a pearl further ahead).
+        With pr.jerk, acceleration takes a / jerk to build up and as long to end: the first adds to
+        the reaction time, and the speed still to change during the second counts as already changed.
         This is a constraint, not a force: the other terms cannot outvote it.
         """
         d = q - p
@@ -313,20 +323,48 @@ class Agent:
             return acc
         u = np.array([d[0], d[1], 0]) / h
         gap = h - d_safe
-        at = self.par.a_brake * self.par.t_react
+        if queued:
+            gap = max(gap, 0.0)
+        jerk, w, wsp = self.par.jerk, v, self.vsp
+        if jerk:
+            a = float(self.acc @ u)
+            dv = a * abs(a) / (2 * jerk)
+            wsp = self.vsp + dv * u
+            w = v + (dv - 1.0) * u           # v trails vsp: count it only if it is well above
+        at = self.par.a_brake * self._t_react(self.par.a_brake)
         allow = math.sqrt(at * at + 2 * self.par.a_brake * gap) - at if gap > 0 else 0.8 * gap
-        over = max(float((v - vq) @ u), float((self.vsp - vq) @ u)) - allow
+        over = max(float((w - vq) @ u), float((wsp - vq) @ u)) - allow
         if self.par.rss:
             # responsibility-sensitive form: we must be able to stop behind q even if q brakes now
             # at its full limit a_lead; our own braking is a_follow after t_react
             af, al = self.par.a_follow, self.par.a_lead
             budget = gap + max(0.0, float(vq @ u)) ** 2 / (2 * al)
-            at = af * self.par.t_react
+            at = af * self._t_react(af)
             allow2 = math.sqrt(at * at + 2 * af * budget) - at if budget > 0 else 0.8 * budget
-            over = max(over, max(float(v @ u), float(self.vsp @ u)) - allow2)
+            over = max(over, max(float(w @ u), float(wsp @ u)) - allow2)
         if over <= 0:
             return acc
         return acc - (max(0.0, float(acc @ u)) + self.par.k_bar * over) * u
+
+    def _t_react(self, a):
+        """Reaction time, plus half the time that braking at a takes to build up."""
+        return self.par.t_react + (a / (2 * self.par.jerk) if self.par.jerk else 0.0)
+
+    def _between(self, p, q, tan, ahead, cons):
+        """Number of drones on the way from p to q, which is `ahead` metres further on."""
+        n = 0
+        for a, (o, _, _) in cons:
+            if 1.0 < a < ahead - 1.0:
+                e = o - p - a / ahead * (q - p)
+                n += math.hypot(e[0], e[1]) < 0.5 * self.par.d_member and abs(e[2]) < 6
+        return n
+
+    def _shape(self, acc, dt):
+        """Change the commanded acceleration no faster than the autopilot can follow."""
+        if self.par.jerk:
+            acc = self.acc + clamp(acc - self.acc, self.par.jerk * dt)
+        self.acc = acc
+        return acc
 
     # ---- control --------------------------------------------------------------
     def step(self, t, p, v, ranges):
@@ -353,6 +391,7 @@ class Agent:
             acc = np.array([-brake * self.vsp[0], -brake * self.vsp[1],
                             pr.b * (np.clip(0.8 * (tgt - p[2]), -2.5, 2.5) - self.vsp[2])])
             acc = clamp(acc * 2, pr.a_max)
+            acc = self._shape(acc, dt)
             self.vsp = self.vsp + acc * dt
             return self.vsp, acc
         if self.t_iso is not None:            # link is back: re-thread at the tail
@@ -416,7 +455,7 @@ class Agent:
                 tgt = min(tgt, max(0.0, worst_speed - pr.k_lag * (worst - pr.lag0)))
             tgt = min(tgt, math.sqrt(2 * 0.8 * max(0.0, self.path.length - self.theta)))
             if pr.rss and pr.shape == "column":   # headway cap: ask only for a speed every link can absorb
-                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / pr.t_react))
+                tgt = min(tgt, max(pr.v_stall, 0.9 * (pr.spacing - pr.d_member) / (self._t_react(pr.a_follow) if pr.cap_jerk else pr.t_react)))
             self.vref += max(-pr.a_dec * dt, min(pr.a_acc * dt, tgt - self.vref))
             if fresh and not pr.leader_follower:
                 th = float(np.median([k.theta + k.vref * (t - k.t) for k in fresh.values()] + [self.theta]))
@@ -428,7 +467,7 @@ class Agent:
             self._adv = self.theta - th0
 
         if self.status == TAKEOFF:            # the autopilot is climbing; do not wind up
-            self.vsp = np.zeros(3)
+            self.vsp, self.acc = np.zeros(3), np.zeros(3)
             return self.vsp, np.zeros(3)
 
         # forces on this pearl
@@ -468,8 +507,15 @@ class Agent:
         cons = sorted(((float((c[0] - p) @ tan), c) for c in cons), key=lambda x: x[0])
         for ahead, (q, vq, ds) in cons:
             if ahead > -0.5 * ds or float(np.hypot(*(q - p)[:2])) < ds:
-                acc = self._barrier(acc, p, v, q, vq, ds)
+                m = self._between(p, q, tan, ahead, cons) if pr.queue else 0
+                acc = self._barrier(acc, p, v, q, vq, ds + m * pr.d_member, m > 0)
         acc = clamp(acc, pr.a_emerg)
+        acc = self._shape(acc, dt)
+        if pr.v_back < math.inf and any(-2 * pr.spacing < a < 0 for a, _ in cons):
+            back = -pr.v_back - float((self.vsp + acc * dt) @ tan)
+            if back > 0:
+                acc = acc + back / dt * tan
+                self.acc = acc
         self.vsp = self.vsp + acc * dt
         h = math.hypot(self.vsp[0], self.vsp[1])
         if h > pr.v_max:

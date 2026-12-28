@@ -112,3 +112,39 @@ def test_slots_do_not_drift_while_peers_are_still_being_discovered():
         v, acc = a.step(1 + j * 0.1, np.array([6.0, 0, 5]), np.zeros(3), {})
         assert not v.any() and not acc.any()
     assert a.me.off == pytest.approx([6.0, 0.0])
+
+
+def _follower(par, x_front, v=8.0):
+    """Agent 1 flying at v behind a neighbour (0) that has stopped at x_front."""
+    a = Agent(1, 3, Path.straight(1000), par)
+    a.status, a.launched = 1, True
+    a.theta, a.vref, a.vsp = 100.0, v, np.array([v, 0, 0])
+    for j, x, vj in ((0, x_front, 0.0), (2, 88.0, v)):
+        a.hear(Packet(j, 10.0, np.array([x, 0, 30.0]), np.array([vj, 0, 0]), 100.0, v, 1, 0.0))
+    return a
+
+
+def test_jerk_limited_commands_stay_within_the_limit():
+    a, last = _follower(Params(jerk=4.0, queue=True, v_back=1.0), 112.0), np.zeros(3)
+    for k in range(20):
+        _, acc = a.step(10.0 + 0.1 * k, np.array([100.0 + 0.4 * k, 0, 30.0]), a.vsp.copy(), {})
+        # dt of the first tick is the 0.1 s default; the retreat limit may only cut braking short
+        assert np.linalg.norm(acc - last) <= 0.4 + 1e-6
+        last = acc
+    assert last[0] < -0.5                       # and it does brake
+
+
+def test_retreat_is_limited_while_a_pearl_is_behind():
+    for v_back, slow in ((np.inf, False), (1.0, True)):
+        a = _follower(Params(v_back=v_back), 101.0, 0.0)
+        for k in range(12):
+            a.step(10.0 + 0.1 * k, np.array([100.0, 0, 30.0]), np.zeros(3), {})
+        assert (a.vsp[0] >= -1.0 - 1e-6) == slow
+
+
+def test_queue_counts_only_drones_in_between():
+    a = Agent(0, 4, Path.straight(1000), Params())
+    p, tan = np.array([0, 0, 30.0]), np.array([1.0, 0, 0])
+    cons = [(x, (np.array([x, y, 30.0]), np.zeros(3), 5.0)) for x, y in ((12.0, 0.0), (13.0, 9.0), (24.0, 0.0), (36.0, 0.0))]
+    assert a._between(p, np.array([24.0, 0, 30.0]), tan, 24.0, cons) == 1
+    assert a._between(p, np.array([12.0, 0, 30.0]), tan, 12.0, cons) == 0
