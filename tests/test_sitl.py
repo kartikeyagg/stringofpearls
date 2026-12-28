@@ -9,7 +9,7 @@ from pearls.metrics import evaluate
 
 @pytest.mark.skipif(not os.path.exists(sitl.BINARY), reason="ArduCopter SITL is not built")
 def test_short_mission_on_real_ardupilot():
-    r = sitl.run("nominal", n=3, length=150.0, speedup=8, base=60)
+    r = sitl.run("nominal", n=3, length=150.0, speedup=3, base=60)
     m = evaluate(r)
     assert r["autopilot"].startswith("ArduCopter")
     assert m["success"] and m["false_cuts"] == 0
