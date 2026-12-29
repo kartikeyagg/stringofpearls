@@ -46,7 +46,7 @@ def sel(R, **kw):
     return [r for r in R if all(r[k] == v for k, v in d.items() if v is not None)]
 
 def _run(s):
-    r = run(s, seed=0); r["m"] = evaluate(r); r.pop("agents"); r.pop("path"); return s, r
+    r = run(s, seed=0, params=dict(stamp_fix=False)); r["m"] = evaluate(r); r.pop("agents"); r.pop("path"); return s, r
 
 def timelines(runs):
     names = ["nominal", "slow", "drift", "landing", "outage", "cascade"]

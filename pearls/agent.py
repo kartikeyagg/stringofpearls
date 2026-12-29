@@ -66,7 +66,7 @@ class Params:
     rss: bool = False            # also assume the drone ahead may brake at a_lead at any time
     a_lead: float = 5.6
     a_follow: float = 5.0
-    stamp_fix: bool = False      # broadcast theta at its time stamp (the first study did not)
+    stamp_fix: bool = True      # broadcast theta at its time stamp (the first study did not)
     jerk: float = 0.0            # m/s^3 the autopilot can follow (ArduPilot PSC_NE_JERK); 0 = ignore
     cap_jerk: bool = True        # count the build-up of braking in the headway cap (False: ablation)
     long_rejoin: bool = False    # excuse a re-joining pearl for as long as this string needs (n > 5)
@@ -78,6 +78,8 @@ class Params:
     heal: bool = True
     detect: bool = True
     leader_follower: bool = False
+    weave: bool = False           # enable alternating lateral excursion detector
+    coupling: str = "path"        # path | trim | huber
 
 
 VARIANTS = {
@@ -132,7 +134,42 @@ class Peer:
     t_dev: float = 0.0
     t_rng: float = 0.0
     t_stall: float = 0.0
+    excursion: float = 0.0
+    last_side: int = 0
+    last_peak: float = -math.inf
     t_acc: float = -1e9          # last time the evidence against this peer held
+
+
+def alternating(q, t, dt, lateral, limit, excused):
+    """Two sustained, opposite cross-track excursions. Ignore old or excused evidence."""
+    if excused:
+        q.last_side, q.last_peak, q.excursion = 0, -math.inf, 0.0
+        return False
+    side = 1 if lateral > limit else -1 if lateral < -limit else 0
+    q.excursion = (q.excursion if side * q.excursion > 0 else 0.0) + side * dt
+    if abs(q.excursion) < 0.4 - 1e-9:
+        return False
+    detected = q.last_side == -side and t - q.last_peak <= 8.0
+    q.last_side, q.last_peak = side, t
+    return detected
+
+
+def robust_link(residuals, mode):
+    """Complete-graph displacement feedback. Rows are relative slot errors in metres."""
+    if mode == "trim":
+        # W-MSR with F=1 and zero own residual, independently on each axis.
+        result = []
+        for column in zip(*residuals):
+            x = sorted([0.0, *column])
+            if x[-1] > 0:
+                x.pop()
+            if x[0] < 0:
+                x.pop(0)
+            result.append(sum(x) / len(x))
+        return np.array(result)
+    if mode == "huber":
+        return sum((clamp(e, 1.0) for e in residuals), np.zeros(3)) / (len(residuals) + 1)
+    raise ValueError(mode)
 
 
 class Agent:
@@ -233,6 +270,11 @@ class Agent:
             excused = any(np.hypot(*(pj - o)[:2]) < pr.r_other + 6 for o, _ in obstacles) \
                 or t - q.pkt.key < grace * (q.pkt.key > 0)
             q.t_dev = q.t_dev + dt if q.dev > dev_max and not excused else 0.0
+            weave = False
+            if pr.weave:
+                lateral = float(tan[0] * e[1] - tan[1] * e[0])
+                weave = alternating(q, t, dt, lateral, 0.8 * dev_max,
+                                    excused or t - q.pkt.t > 0.4)
             if j in ranges:
                 res = abs(ranges[j] - float(np.linalg.norm(pj - p)))
                 q.rres += (res - q.rres) * min(1, dt / 1.0)
@@ -248,7 +290,7 @@ class Agent:
                                           if i != j and i != self.id]
                 stalled = not any(k > q.pkt.key and float((o - pj) @ tan) > -pr.d_member for k, o in back)
             q.t_stall = q.t_stall + dt if stalled and not excused else 0.0
-            for cond, why in ((q.t_dev > pr.t_dev, "deviation"), (q.t_rng > pr.t_dev, "range"),
+            for cond, why in ((weave, "weave"), (q.t_dev > pr.t_dev, "deviation"), (q.t_rng > pr.t_dev, "range"),
                               (q.t_stall > pr.t_stall, "stall")):
                 if cond:
                     self.accused.add(j)
@@ -483,7 +525,17 @@ class Agent:
                 vdes = q.pkt.v if t - q.pkt.t < pr.t_lost else np.zeros(3)
         acc = clamp(pr.kp * (slot - p), pr.f_anchor) - pr.b * (self.vsp - vdes)
         self.tension = 0.0
-        if pr.links:
+        if pr.links and pr.coupling != "path":
+            residuals = []
+            for j, pk in fresh.items():
+                offset = self.peers[j].off
+                ref_j = self.path.slot(self.theta + offset[0], offset[1])[0]
+                residuals.append(pk.p + pk.v * (t - pk.t) - p - (ref_j - slot))
+            if residuals:
+                link_force = clamp(2 * pr.ks * robust_link(residuals, pr.coupling), 2 * pr.f_link)
+                self.tension = float(np.linalg.norm(link_force))
+                acc = acc + link_force
+        elif pr.links:
             for k in (me - 1, me + 1):
                 if 0 <= k < len(active) and active[k] in fresh:
                     j = active[k]

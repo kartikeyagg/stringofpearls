@@ -48,7 +48,7 @@ def key(c): return tuple(c.get(k) for k in KEY)
 
 def one(c):
     try:
-        kw = {}
+        kw = dict(params=dict(stamp_fix=False))  # reproduce the historical first study
         if c.get("frame"):
             kw = dict(frame=c["frame"], speed=c["speed"], spacing=c["spacing"],
                       params=dict(rss=False) if c["barrier"] == "cv" else None)

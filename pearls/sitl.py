@@ -52,12 +52,15 @@ MODELS = {"stock": None, "matched": dict(mdrag_coef=0, refAngle=45, refSpd=round
 MODELS["matched_jerk20"] = MODELS["matched"]
 # "base": the generic controller of the main study. "guarded": the additions of the airframe study
 # (hard-braking barrier, ranging-tightened barrier, phase stamp) at the same 12 m / 8 m/s.
-CONTROLLERS = {"base": {}, "guarded": dict(rss=True, use_range=True, stamp_fix=True, a_lead=5.0, a_follow=5.0,
+CONTROLLERS = {"base": dict(stamp_fix=False), "guarded": dict(rss=True, use_range=True, stamp_fix=True, a_lead=5.0, a_follow=5.0,
                                            k_stall=1.0)}
 # "jerk_aware": guarded, but its commands can be followed at ArduPilot's jerk limit (PSC_NE_JERK, 5 m/s^3),
 # it brakes for the whole queue ahead and hardly backs up. Use this one on ArduPilot.
 CONTROLLERS["jerk_aware"] = dict(CONTROLLERS["guarded"], jerk=4.0, queue=True, v_back=2.5,
                                  long_rejoin=True)
+CONTROLLERS["alternating"] = dict(CONTROLLERS["jerk_aware"], weave=True)
+for mode in ("trim", "huber"):
+    CONTROLLERS[mode] = dict(CONTROLLERS["alternating"], coupling=mode)
 # ablations that separate its two parts: flying no faster than a link can absorb, and the braking commands
 CONTROLLERS["guarded_slow"] = dict(CONTROLLERS["guarded"], v_cruise=5.6)       # the speed cap alone
 CONTROLLERS["shaped_fast"] = dict(CONTROLLERS["jerk_aware"], cap_jerk=False)   # the commands alone
@@ -385,7 +388,8 @@ def main():
                                for j, why in g.cut_reason.items() if j in g.cut})
             if a.out:
                 with open(a.out, "a") as f:
-                    f.write(json.dumps(m) + "\n")
+                    f.write(json.dumps({k: None if isinstance(v, float) and math.isnan(v) else v
+                                        for k, v in m.items()}, allow_nan=False) + "\n")
             print(f"{name:15s} seed {seed} {'ok  ' if m['success'] else 'FAIL'} arrived={m['arrived']!s:5} "
                   f"min_sep={m['min_sep']:5.2f} m  rms={m['rms_err']:5.2f} m  goal={m['goal_err']:4.1f} m  "
                   f"T={m['t_total']:5.0f} s  cut={m['cut']} false={m['false_cuts']}  "
